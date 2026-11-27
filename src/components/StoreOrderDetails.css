@@ -6,6 +6,9 @@
 .store-order-line__name { display: grid; gap: 3px; min-width: 0; }
 .store-order-line__name strong { font-size: 16px; line-height: 1.32; overflow-wrap: anywhere; }
 .store-order-line__code { color: #58718f; font-size: 12px; font-weight: 700; }
+.store-order-line__price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; }
+.store-order-line__price del { color: #58718f; }
+.store-order-line__price strong, .store-order-line__price > span { color: #0044c5; font-size: 13px; }
 .store-order-line__quantity { padding: 5px 9px; border-radius: 8px; background: #e3efff; color: #0044c5; font-size: 14px; font-weight: 900; white-space: nowrap; }
 .store-order-line__editor, .store-order-line__actual { grid-column: 1 / -1; }
 .store-order-line__editor { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid #e1eaf5; color: #344f70; font-size: 13px; font-weight: 800; }

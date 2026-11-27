@@ -1,6 +1,7 @@
 import { endAt, equalTo, get, limitToLast, onValue, orderByChild, query, ref, runTransaction, startAt, update } from 'firebase/database';
 import { database } from '../firebase.js';
 import { captureStoreOrderSource } from './storeOrderSource.js';
+import { getDiscountedProductLines } from './orderProductDiscount.js';
 import { boxOrderItem, linkMixedBoxLines, validateBoxCart } from './storeBoxSales.js';
 import { STORE_CATALOG_PATH, resolveCatalogProductForBranch } from './storeCatalog.js';
 import { requestRouteAction } from './routeSanMartinApi.js';
@@ -297,13 +298,14 @@ const normalizeStoreItems = (items = []) =>
 
 export const buildStoreOrderText = (items = [], notes = '', summary = {}) => {
   const normalizedItems = normalizeStoreItems(items);
+  const pricedItems = getDiscountedProductLines(normalizedItems, summary.discount);
   const totalLabel = String(summary.totalLabel || 'Total aproximado de pedido').trim();
   const subtotalLabel = String(summary.subtotalLabel || 'Subtotal estimado').trim();
   const lines = [];
 
-  normalizedItems.forEach((item) => {
+  pricedItems.forEach((item) => {
     lines.push(
-      `- ${formatWeight(item.cantidad)} ${item.unidad} ${item.nombre} [${item.codigo}] | C$${formatAmount(item.subtotal)}`
+      `- ${formatWeight(item.cantidad)} ${item.unidad} ${item.nombre} [${item.codigo}] | C$${formatAmount(item.subtotalConDescuento)}${item.descuentoProducto > 0 ? ` | C$${formatAmount(item.precioUnitarioConDescuento)}/${item.unidad} con descuento` : ''}`
     );
 
     if (item.descripcion) {
@@ -368,6 +370,7 @@ export const buildStoreKitchenOrderText = (items = [], summary = {}) => {
   const deliveryDistanceKm = Math.max(0, Number(summary.deliveryDistanceKm || 0));
   const deliveryFree = hasFreeDeliveryApplied(summary);
   const discount = Math.max(0, Number(summary.discount || summary.couponDiscount || 0));
+  const pricedItems = getDiscountedProductLines(normalizedItems, discount);
   const discountBenefit = normalizeOrderDiscountBenefit(summary.discountBenefit, discount);
   const paymentMethodLabel = normalizePaymentMethodLabel(summary.paymentMethod || summary.metodoPago);
   const lines = [];
@@ -384,7 +387,7 @@ export const buildStoreKitchenOrderText = (items = [], summary = {}) => {
   }
 
   lines.push(
-    ...normalizedItems.map((item) => `- ${formatWeight(item.cantidad)} ${item.unidad} ${item.nombre}${item.ventaPorCaja ? ` (${item.ventaPorCaja.boxes} cajas${item.ventaPorCaja.type === 'mixed' ? ' mixtas' : ''} de ${item.ventaPorCaja.poundsPerBox} lb${item.ventaPorCaja.type === 'mixed' ? `; ${item.ventaPorCaja.poundsPerComponent} lb de este corte por caja` : ''})` : ''}`.trim())
+    ...pricedItems.map((item) => `- ${formatWeight(item.cantidad)} ${item.unidad} ${item.nombre}${item.ventaPorCaja ? ` (${item.ventaPorCaja.boxes} cajas${item.ventaPorCaja.type === 'mixed' ? ' mixtas' : ''} de ${item.ventaPorCaja.poundsPerBox} lb${item.ventaPorCaja.type === 'mixed' ? `; ${item.ventaPorCaja.poundsPerComponent} lb de este corte por caja` : ''})` : ''}${item.descuentoProducto > 0 ? ` | C$${formatAmount(item.precioUnitarioConDescuento)}/${item.unidad} con descuento | C$${formatAmount(item.subtotalConDescuento)}` : ''}`.trim())
   );
   const rewardLines = buildStoreRewardRedemptionTextLines(summary.rewardRedemption);
   const firstOrderRewardLines = buildFirstOrderRewardTextLines(summary.firstOrderReward);

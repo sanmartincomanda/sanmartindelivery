@@ -11,10 +11,12 @@ import {
 } from '../services/storeOrderEditor';
 import './StoreOrderDetails.css';
 import { getStoreOrderSourceLabel } from '../services/storeOrderSource.js';
+import { getDiscountedProductLines } from '../services/orderProductDiscount.js';
 
 export default function StoreOrderDetails({ pedido, editable = false, busy = false, getDraftValue, onDraftChange }) {
   const products = getStoreProductItems(pedido);
   const displayItems = getStoreDisplayItems(pedido);
+  const pricedItems = getDiscountedProductLines(displayItems, pedido.descuentoCupon);
   const rewards = getStoreRewardItems(pedido);
   const money = (value) => `C$${Number(value || 0).toFixed(2)}`;
 
@@ -28,11 +30,18 @@ export default function StoreOrderDetails({ pedido, editable = false, busy = fal
           const actual = getActualStoreQuantity(item);
           const code = normalizeStoreItemCode(item);
           const productIndex = products.indexOf(item);
+          const pricing = pricedItems[index];
           return (
             <div className="store-order-line" key={`${pedido.firebaseKey}-${code || index}-${index}`}>
               <div className="store-order-line__name">
                 <strong>{item?.nombre || 'Producto sin nombre'}</strong>
                 {code && <span className="store-order-line__code">Código {code}</span>}
+                <span className="store-order-line__price">
+                  {pricing.descuentoProducto > 0 && <del>{money(item.precioUnitario)} </del>}
+                  <strong>{money(pricing.precioUnitarioConDescuento)} / {unit}</strong>
+                  {pricing.descuentoProducto > 0 && <span>Con descuento</span>}
+                </span>
+                <span className="store-order-line__code">Importe: {money(pricing.subtotalConDescuento)}</span>
               </div>
               <span className="store-order-line__quantity">{formatStoreQuantity(requested)} {unit}</span>
               {editable && productIndex >= 0 ? (
@@ -76,9 +85,9 @@ export default function StoreOrderDetails({ pedido, editable = false, busy = fal
       )}
 
       <div className="store-order-summary">
-        <div><span>{pedido?.totalAproximado === false ? 'Subtotal actualizado' : 'Subtotal estimado'}</span><strong>{money(pedido.subtotalEstimado)}</strong></div>
+        <div><span>{Number(pedido.descuentoCupon || 0) > 0 ? 'Productos antes del descuento' : pedido?.totalAproximado === false ? 'Subtotal actualizado' : 'Subtotal estimado'}</span><strong>{money(pedido.subtotalEstimado)}</strong></div>
         {Number(pedido.descuentoCupon || 0) > 0 && (
-          <div><span>Cupón aplicado</span><strong>-{money(pedido.descuentoCupon)}</strong></div>
+          <div><span>{pedido.cupon?.code ? `Cupón ${pedido.cupon.code}` : 'Descuento'} (incluido en precios)</span><strong>-{money(pedido.descuentoCupon)}</strong></div>
         )}
         {Boolean(pedido.deliveryFree) && Number(pedido.deliveryFeeOriginal || 0) > 0 ? (
           <div><span>Servicio a domicilio</span><strong>Gratis</strong></div>

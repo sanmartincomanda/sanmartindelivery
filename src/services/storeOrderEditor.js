@@ -1,4 +1,5 @@
 import { buildStoreKitchenOrderText } from './orders.js';
+import { calculateOrderProductDiscount } from './orderProductDiscount.js';
 
 const DELIVERY_SERVICE_ITEM_CODES = new Set(['00171', '00172', '00247', '00248', '00249']);
 
@@ -112,7 +113,7 @@ export const buildStoreActualQuantitiesPatch = (pedido = {}, productItems = []) 
   });
 
   const subtotal = Number(updatedItems.reduce((sum, item) => sum + Number(item?.subtotal || 0), 0).toFixed(2));
-  const discount = Math.max(0, Number(pedido?.descuentoCupon || 0));
+  const discount = calculateOrderProductDiscount(pedido, subtotal);
   const deliveryFee = Math.max(0, Number(pedido?.deliveryFee || 0));
   const total = Number(Math.max(subtotal - discount + deliveryFee, 0).toFixed(2));
   const nowIso = new Date().toISOString();
@@ -131,6 +132,8 @@ export const buildStoreActualQuantitiesPatch = (pedido = {}, productItems = []) 
   return {
     items: updatedItems,
     pedido: buildStoreKitchenOrderText(updatedItems, {
+      couponCode: pedido.cupon?.code,
+      discountBenefit: pedido.discountBenefit,
       subtotal,
       discount,
       deliveryFee,
@@ -146,6 +149,8 @@ export const buildStoreActualQuantitiesPatch = (pedido = {}, productItems = []) 
       firstOrderReward: pedido?.firstOrderReward,
     }),
     subtotalEstimado: subtotal,
+    descuentoCupon: discount,
+    ...(pedido.discountBenefit ? { discountBenefit: { ...pedido.discountBenefit, amount: discount, savings: discount } } : {}),
     total,
     totalAproximado: false,
     totalActualizadoAt: nowIso,

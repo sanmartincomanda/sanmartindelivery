@@ -5,6 +5,8 @@ import {
   refreshAuthenticatedFirebaseSession,
 } from './firebaseScriptAuth.mjs';
 import { buildSicarCustomerTextFields } from './sicarCustomerFields.mjs';
+import { calculateOrderProductDiscount, getDiscountedProductLines } from '../src/services/orderProductDiscount.js';
+import { applySicarProductDiscount, buildCouponRepricingSql, COUPON_PRICES_FOOTER, needsCouponRepricing, resolveSicarCustomerQuote } from './sicarCouponPricing.mjs';
 import {
   buildStoreRewardRedemptionTextLines,
   normalizeStoreRewardRedemption,
@@ -185,7 +187,7 @@ const normalizeOrderItems = (items = []) =>
       description: String(item?.descripcion ?? item?.description ?? '').trim(),
       unit: String(item?.unidad ?? item?.unit ?? 'lb').trim() || 'lb',
       quantity: roundQuantity(item?.cantidad ?? item?.quantity ?? 0),
-      unitPrice: roundMoney(item?.precioUnitario ?? item?.price ?? 0),
+      unitPrice: roundRate(item?.precioUnitario ?? item?.price ?? 0),
       originalUnitPrice: roundMoney(
         item?.precioUnitarioOriginal ?? item?.originalUnitPrice ?? item?.precioUnitario ?? item?.price ?? 0
       ),
@@ -416,8 +418,8 @@ const mergeDuplicateQuoteDetailItems = (items = []) => {
       purchasePrice: quantity > 0 ? roundMoney(item.importeCompra / quantity) : 0,
       priceNorSin: quantity > 0 ? roundMoney(item.importeNorSin / quantity) : 0,
       priceNorCon: quantity > 0 ? roundMoney(item.importeNorCon / quantity) : 0,
-      priceSin: quantity > 0 ? roundMoney(item.importeSin / quantity) : 0,
-      priceCon: quantity > 0 ? roundMoney(item.importeCon / quantity) : 0,
+      priceSin: quantity > 0 ? roundRate(item.importeSin / quantity) : 0,
+      priceCon: quantity > 0 ? roundRate(item.importeCon / quantity) : 0,
       diferencia,
       utilidad,
       discountPercent,
@@ -429,52 +431,7 @@ const mergeDuplicateQuoteDetailItems = (items = []) => {
   });
 };
 
-const calculateOrderCouponDiscount = (order = {}, baseTotal = 0) => {
-  const safeBaseTotal = roundMoney(baseTotal);
-  if (safeBaseTotal <= 0) {
-    return 0;
-  }
-
-  const discountBenefit = order?.discountBenefit || {};
-  const discountSource = String(discountBenefit?.source || '').trim().toLowerCase();
-  const discountType = String(discountBenefit?.type || '').trim().toLowerCase();
-  const discountPercent = Math.min(
-    Math.max(Number(discountBenefit?.percent || 0), 0),
-    100
-  );
-  const benefitAmount = roundMoney(discountBenefit?.amount || 0);
-  const coupon = order?.cupon || {};
-  const couponType = String(coupon?.type || '').trim().toLowerCase();
-  const couponValue = roundMoney(coupon?.value || 0);
-  const explicitDiscount = roundMoney(order?.descuentoCupon || 0);
-
-  if (discountSource === 'promotion' || discountSource === 'none') {
-    return 0;
-  }
-
-  if (discountSource === 'customer' && discountType === 'percent' && discountPercent > 0) {
-    return roundMoney((safeBaseTotal * discountPercent) / 100);
-  }
-
-  if (discountSource === 'customer' && benefitAmount > 0) {
-    return roundMoney(Math.min(benefitAmount, safeBaseTotal));
-  }
-
-  if (couponType === 'percent') {
-    const percent = Math.min(Math.max(Number(couponValue || 0), 0), 100);
-    return roundMoney((safeBaseTotal * percent) / 100);
-  }
-
-  if (explicitDiscount > 0) {
-    return roundMoney(Math.min(explicitDiscount, safeBaseTotal));
-  }
-
-  if (couponType === 'amount' && couponValue > 0) {
-    return roundMoney(Math.min(couponValue, safeBaseTotal));
-  }
-
-  return 0;
-};
+const calculateOrderCouponDiscount = calculateOrderProductDiscount;
 
 const getOrderDiscountLabel = (order = {}) => {
   const benefit = order?.discountBenefit || {};
@@ -514,6 +471,7 @@ const buildOrderText = (items = [], notes = '', summary = {}) => {
   );
   const total = roundMoney(summary.total ?? subtotal);
   const discount = roundMoney(summary.discount || 0);
+  const pricedItems = getDiscountedProductLines(normalizedItems.map((item) => ({ ...item, price: item.unitPrice })), discount);
   const totalLabel = String(summary.totalLabel || 'Total aproximado de pedido').trim();
   const subtotalLabel = String(summary.subtotalLabel || 'Subtotal estimado').trim();
   const deliveryFee = roundMoney(summary.deliveryFee || 0);
@@ -532,8 +490,8 @@ const buildOrderText = (items = [], notes = '', summary = {}) => {
   }
 
   lines.push(
-    ...normalizedItems.map(
-      (item) => `- ${formatStoreQuantityLabel(item.quantity, item.unit)} ${item.unit} ${item.name}`.trim()
+    ...pricedItems.map(
+      (item) => `- ${formatStoreQuantityLabel(item.quantity, item.unit)} ${item.unit} ${item.name}${item.descuentoProducto > 0 ? ` | C$${formatMoney(item.precioUnitarioConDescuento)}/${item.unit} con descuento | C$${formatMoney(item.subtotalConDescuento)}` : ''}`.trim()
     )
   );
 
@@ -607,7 +565,7 @@ const buildCustomerQuoteMessage = (order = {}, quote = {}) => {
       }
 
       const paidTotal = roundMoney(
-        rewardQuantity > 0
+        rewardQuantity > 0 && !quote.lineDiscountsIncluded
           ? paidQuantity * Number(order?.items?.find(
               (orderItem) => normalizeCode(orderItem?.codigo ?? orderItem?.code) === normalizeCode(item.code)
             )?.precioUnitario || item.price || 0)
@@ -717,6 +675,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
     }
   };
   const state = {
+    couponPricingVersion: '2026-11-26-product-lines-v1',
     branchId: assignedBranchId,
     listening: false,
     processing: false,
@@ -1439,7 +1398,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
       );
       const explicitStoreUnitTotal =
         !isReward && quantity > 0
-          ? roundMoney(
+          ? roundRate(
               Number(item.subtotal || 0) > 0
                 ? Number(item.subtotal || 0) / quantity
                 : Number(item.unitPrice || 0)
@@ -1455,7 +1414,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
           Math.abs(explicitStoreUnitTotal - articleGrossPrice) > 0.009
         );
       const sourceGrossPrice = shouldKeepStorePrice && explicitStoreUnitTotal > 0
-        ? roundMoney(explicitStoreUnitTotal)
+        ? roundRate(explicitStoreUnitTotal)
         : articleGrossPrice;
       const sourceBasePrice = isZeroPricedLine
         ? 0
@@ -1467,7 +1426,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
       const priceNorSin = articleBasePrice;
       const priceNorCon = articleGrossPrice;
       const priceSin = isZeroPricedLine ? 0 : truncateMoney(sourceBasePrice);
-      const priceCon = isZeroPricedLine ? 0 : roundMoney(sourceGrossPrice);
+      const priceCon = isZeroPricedLine ? 0 : roundRate(sourceGrossPrice);
       const purchaseBase = roundRate(article.purchaseAveragePrice || article.purchasePrice || 0);
       const purchasePrice = roundMoney(
         hasTransferredTax ? purchaseBase * (1 + taxRatePct / 100) : purchaseBase
@@ -1526,21 +1485,19 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
     // SICAR usa (cot_id, art_id) como llave del detalle. Si el cliente compra el
     // mismo SKU que canjea, se conserva una sola linea con la cantidad total y
     // el importe del premio completamente descontado.
-    const detailItems = mergeDuplicateQuoteDetailItems(rawDetailItems);
+    // Allocate before merging: a purchased SKU can also contain a free reward.
+    const couponPricing = applySicarProductDiscount(rawDetailItems, order);
+    const detailItems = mergeDuplicateQuoteDetailItems(couponPricing.items);
 
     if (detailItems.length === 0) {
       throw new Error('No se pudo crear la cotizacion porque ningun SKU del pedido existe en SICAR.');
     }
 
-    const eligibleCouponItems = detailItems.filter((item) => item.sourceType === 'order');
-    const couponBaseTotal = roundMoney(
-      eligibleCouponItems.reduce((sum, item) => sum + roundMoney(item.importeCon), 0)
-    );
-    const couponDiscount = calculateOrderCouponDiscount(order, couponBaseTotal);
+    const couponDiscount = couponPricing.amount;
 
     const subtotal = roundMoney(detailItems.reduce((sum, item) => sum + item.importeSin, 0));
     const grossTotal = roundMoney(detailItems.reduce((sum, item) => sum + item.importeCon, 0));
-    const customerTotal = roundMoney(Math.max(grossTotal - couponDiscount, 0));
+    const customerTotal = grossTotal;
     const taxableSubtotal = roundMoney(
       detailItems.reduce((sum, item) => sum + (item.impIds.length > 0 ? item.importeSin : 0), 0)
     );
@@ -1570,6 +1527,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
       discount: couponDiscount,
       customerDiscount: couponDiscount,
       customerTotal,
+      lineDiscountsIncluded: couponDiscount > 0,
       detailItems,
       taxRows,
       missingCodes,
@@ -1588,8 +1546,8 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
         ${formatMoney(item.purchasePrice)},
         ${formatMoney(item.priceNorSin)},
         ${formatMoney(item.priceNorCon)},
-        ${formatMoney(item.priceSin)},
-        ${formatMoney(item.priceCon)},
+        ${formatRate(item.priceSin)},
+        ${formatRate(item.priceCon)},
         ${formatMoney(item.importeCompra)},
         ${formatMoney(item.importeNorSin)},
         ${formatMoney(item.importeNorCon)},
@@ -1668,7 +1626,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
 
   const insertQuoteDraft = async (order = {}, draft = {}, sicarCustomer = null) => {
     const header = '';
-    const footer = '';
+    const footer = draft.lineDiscountsIncluded ? COUPON_PRICES_FOOTER : '';
     const targetCliId = Number(sicarCustomer?.cliId || DEFAULT_CLIENT_ID || 1);
     const detailValues = buildQuoteDetailValuesSql('@cotId', draft);
     const quoteTaxValues = buildQuoteTaxValuesSql('@cotId', draft);
@@ -1717,7 +1675,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
         ${escapeSqlText(footer, sqlEscape)},
         ${formatMoney(draft.subtotal)},
         0.00,
-        ${formatMoney(draft.sicarTotal || draft.total)},
+        ${formatMoney(draft.sicarTotal ?? draft.total)},
         NULL,
         NULL,
         NULL,
@@ -1813,7 +1771,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
     }
 
     const header = '';
-    const footer = '';
+    const footer = draft.lineDiscountsIncluded ? COUPON_PRICES_FOOTER : '';
     const targetCliId = Number(sicarCustomer?.cliId || DEFAULT_CLIENT_ID || 1);
     const detailValues = buildQuoteDetailValuesSql(cleanQuoteId, draft);
     const quoteTaxValues = buildQuoteTaxValuesSql(cleanQuoteId, draft);
@@ -1834,7 +1792,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
           footer = ${escapeSqlText(footer, sqlEscape)},
           subtotal = ${formatMoney(draft.subtotal)},
           descuento = 0.00,
-          total = ${formatMoney(draft.sicarTotal || draft.total)},
+          total = ${formatMoney(draft.sicarTotal ?? draft.total)},
           monAbr = ${escapeSqlText(DEFAULT_CURRENCY_ABBR, sqlEscape)},
           monTipoCambio = ${formatRate(DEFAULT_CURRENCY_EXCHANGE)},
           peso = 0.0000,
@@ -1931,7 +1889,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
     }
 
     const headerRows = await runMysqlQuery(`
-      SELECT cot_id, fecha, subtotal, descuento, total
+      SELECT cot_id, fecha, subtotal, descuento, total, COALESCE(footer, '')
       FROM cotizacion
       WHERE cot_id = ${quoteId}
       LIMIT 1;
@@ -1941,7 +1899,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
       throw new Error('La cotizacion SICAR enlazada ya no existe.');
     }
 
-    const [cotId, fecha, subtotal, descuento, total] = headerRows[0].split('\t');
+    const [cotId, fecha, subtotal, descuento, total, footer] = headerRows[0].split('\t');
     const detailRows = await runMysqlQuery(`
       SELECT
         dc.art_id,
@@ -2028,6 +1986,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
         price: quantity > 0 ? roundMoney(effectiveTotal / quantity) : storedPrice,
         subtotalWithoutTax: effectiveSubtotalWithoutTax,
         total: effectiveTotal,
+        storedTotal,
         discountPercent,
         discountTotal,
         impIds: parseImpIds(parts[15]),
@@ -2039,7 +1998,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
       items.reduce((sum, item) => sum + roundMoney(item.subtotalWithoutTax || 0), 0)
     );
     const computedTotal = roundMoney(items.reduce((sum, item) => sum + roundMoney(item.total || 0), 0));
-    const headerTotal = computedTotal > 0 ? computedTotal : roundMoney(total);
+    const headerTotal = items.length > 0 ? computedTotal : roundMoney(total);
 
     return {
       cotId: Number(cotId || 0),
@@ -2048,6 +2007,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
       netSubtotal: computedSubtotalWithoutTax > 0 ? computedSubtotalWithoutTax : roundMoney(subtotal),
       discount: headerDiscount,
       total: headerTotal,
+      lineDiscountsIncluded: String(footer || '').includes('[CSM-P1]'),
       items,
     };
   };
@@ -2126,8 +2086,10 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
             Number(item?.listPrice || 0) > 0 &&
             Number(existingItem?.precioUnitario ?? 0) < Number(item.listPrice || 0)
           );
-        const resolvedUnitPrice = roundMoney(
-          shouldPreserveStorePrice
+        const resolvedUnitPrice = roundRate(
+          quote.lineDiscountsIncluded
+            ? item.couponBaseUnitPrice ?? existingItem?.precioUnitario ?? item.price ?? 0
+            : shouldPreserveStorePrice
             ? existingItem?.precioUnitario ?? item.price ?? 0
             : item.price ?? 0
         );
@@ -2140,7 +2102,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
           cantidadReal: actualQuantity,
           cantidad: actualQuantity,
           precioUnitario: resolvedUnitPrice,
-          subtotal: roundMoney(actualQuantity * resolvedUnitPrice),
+          subtotal: quote.lineDiscountsIncluded ? item.couponBaseTotal ?? roundMoney(actualQuantity * resolvedUnitPrice) : roundMoney(actualQuantity * resolvedUnitPrice),
           sourceType: 'order',
         };
 
@@ -2213,6 +2175,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
       totalActualizadoPorSicar: true,
       totalActualizadoAt: nowIso,
       sicarQuote: {
+        lineDiscountsIncluded: quote.lineDiscountsIncluded === true,
         status: missingCodes.length > 0 ? 'partial' : 'linked',
         cotId: quote.cotId,
         appOrderNumber: Number(order.id || 0),
@@ -2275,21 +2238,10 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
     }
 
     const quote = await getQuoteSnapshot(quoteReference);
-    const productSubtotal = deriveQuotedProductSubtotal(
-      { ...quote, sicarTotal: roundMoney(quote.total || 0) },
-      order
-    );
-    const customerDiscount = calculateOrderCouponDiscount(order, productSubtotal);
-    const customerQuote = {
-      ...quote,
-      discount: customerDiscount,
-      customerDiscount,
-      customerTotal: roundMoney(Math.max(roundMoney(quote.total || 0) - customerDiscount, 0)),
-      sicarTotal: roundMoney(quote.total || 0),
-      productSubtotal,
-    };
+    const customerQuote = resolveSicarCustomerQuote(quote, order, normalizeComplimentaryOrderItems(order));
     const quoteStatus = missingCodes.length > 0 ? 'partial' : 'synced';
     const quoteMetaPatch = {
+      lineDiscountsIncluded: customerQuote.lineDiscountsIncluded === true,
       status: quoteStatus,
       cotId: customerQuote.cotId,
       appOrderNumber: Number(order.id || 0),
@@ -2357,6 +2309,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
 
       for (const [orderKey, watchEntry] of entries) {
         try {
+          if (runningOrderPromises.has(orderKey)) continue;
           const order = await getOrderByKey(orderKey);
 
           if (order && !isAssignedBranch(order)) {
@@ -2379,21 +2332,7 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
           }
 
           const quoteSnapshot = await getQuoteSnapshot({ cotId });
-          const productSubtotal = deriveQuotedProductSubtotal(
-            { ...quoteSnapshot, sicarTotal: roundMoney(quoteSnapshot.total || 0) },
-            order
-          );
-          const customerDiscount = calculateOrderCouponDiscount(order, productSubtotal);
-          const quote = {
-            ...quoteSnapshot,
-            discount: customerDiscount,
-            customerDiscount,
-            customerTotal: roundMoney(
-              Math.max(roundMoney(quoteSnapshot.total || 0) - customerDiscount, 0)
-            ),
-            sicarTotal: roundMoney(quoteSnapshot.total || 0),
-            productSubtotal,
-          };
+          let quote = resolveSicarCustomerQuote(quoteSnapshot, order, normalizeComplimentaryOrderItems(order));
           const fingerprint = buildQuoteFingerprint(quote);
           const knownFingerprint = String(watchEntry?.lastObservedFingerprint || '').trim();
 
@@ -2411,7 +2350,17 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
           const missingCodes = Array.isArray(order?.sicarQuote?.missingCodes)
             ? order.sicarQuote.missingCodes
             : [];
-          const orderPatch = buildFirebaseOrderPatchFromQuote(order, quote, missingCodes);
+          let orderPatch = buildFirebaseOrderPatchFromQuote(order, quote, missingCodes);
+          if (needsCouponRepricing(quote, order, orderPatch.items)) {
+            const reweightedOrder = { ...order, items: orderPatch.items };
+            const draft = await buildQuoteDraft(reweightedOrder);
+            const rows = await runMysqlQuery(buildCouponRepricingSql(cotId, quoteSnapshot, draft));
+            if (Number(rows[rows.length - 1]) !== 1) {
+              throw new Error('La cotizacion cambio durante el calculo del cupon. Se reintentara sin sobrescribirla.');
+            }
+            quote = resolveSicarCustomerQuote(await getQuoteSnapshot({ cotId }), reweightedOrder, normalizeComplimentaryOrderItems(order));
+            orderPatch = buildFirebaseOrderPatchFromQuote(order, quote, missingCodes);
+          }
           await updateDatabaseRef(ref(database, `${STORE_ORDERS_PATH}/${orderKey}`), orderPatch);
           await syncLinkedQuoteWatch(orderKey, order, quote, { applyToFirebase: true });
 

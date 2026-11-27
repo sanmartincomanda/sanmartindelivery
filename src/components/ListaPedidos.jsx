@@ -308,6 +308,8 @@ export default function ListaPedidos({ pedidos = [] }) {
       items: Array.isArray(pedido.items) ? pedido.items : [],
       pedido: String(pedido.pedido || '').trim(),
       subtotalEstimado: Number(pedido.subtotalEstimado || 0),
+      descuentoCupon: Number(pedido.descuentoCupon || 0),
+      discountBenefit: pedido.discountBenefit || null,
       total: Number(pedido.total || 0),
       totalAproximado: pedido.totalAproximado !== false,
       totalActualizadoAt: pedido.totalActualizadoAt || null,

@@ -33,6 +33,7 @@
     "test:apple-auth": "node scripts/testAppleSignIn.mjs",
     "test:promotion-share": "node scripts/testPromotionShare.mjs",
     "test:store-product-promotions": "node scripts/testStoreProductPromotions.mjs",
+    "test:order-coupons": "node --test scripts/testOrderCouponPricing.mjs",
     "test:store-categories": "node scripts/testStoreCategoryStructure.mjs",
     "test:store-editorial": "node scripts/testStorefrontEditorial.mjs",
     "test:retail-home": "node scripts/testRetailHomeNavigation.mjs && npm run test:retail-catalog-order",
