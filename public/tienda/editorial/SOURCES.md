@@ -25,3 +25,13 @@ endorsement by the photographer is implied. Credits are retained here voluntaril
 Files are self-hosted, WebP, 1000 px wide; no runtime request to a stock provider.
 The burger and parrillada photos load lazily. CSS crops are presentation only.
 No Wild Fork imagery, branding or copy was reused.
+
+## Christmas 2026
+
+`navidad-san-martin.webp` and `navidad-san-martin-small.webp` are AI-generated
+editorial food illustrations created with OpenAI Image Generation on 2026-12-01
+for the Christmas direction approved by the owner. They illustrate a serving
+suggestion, not a catalog SKU or a prepared meal sold by the store. Catalog cards
+continue using actual product photos and prices. Self-hosted WebP at 1536/768 px;
+the title, button, ribbon and hanging ornaments are accessible HTML/SVG, not
+text baked into the image.

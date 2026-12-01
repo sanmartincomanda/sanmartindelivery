@@ -1,0 +1,15 @@
+export const CHRISTMAS_MENU_2026 = {
+  id: 'menu_navideno_2026',
+  title: 'Men\u00fa Navide\u00f1o',
+  type: 'collection',
+  theme: 'christmas',
+  productCodes: [],
+  productDiscounts: [],
+  discountPct: 0,
+  sortOrder: 0,
+  active: true,
+  deleted: false,
+  branchIds: ['granada', 'nindiri'],
+  startsAt: '2026-12-01T06:00:00.000Z',
+  endsAt: '2027-01-01T06:00:00.000Z',
+};

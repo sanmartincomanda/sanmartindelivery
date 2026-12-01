@@ -38,6 +38,10 @@ jobs:
       - name: Verify retail navigation and presentation
         run: npm run test:delivery-branding && npm run test:retail-home && npm run test:retail-interactions && npm run test:retail-profile && npm run test:store-categories && npm run test:store-editorial
 
+      - name: Verify editorial collections preserve prices
+        # Editorial selections must not become discounts in native builds.
+        run: npm run test:store-collections
+
       - name: Build Android web assets
         run: npm run build:android:web
         env:

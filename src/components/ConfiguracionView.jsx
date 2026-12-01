@@ -57,6 +57,7 @@ import {
   STORE_PRODUCT_PROMOTIONS_PATH,
   updateStoreProductPromotion,
 } from '../services/storeProductPromotions';
+import { CHRISTMAS_MENU_2026 } from '../services/storeSeasonalCampaigns';
 import {
   cleanupExpiredStorePopupAds,
   deleteStorePopupAd,
@@ -477,6 +478,8 @@ const emptyPromotion = {
 const emptyProductPromotion = {
   id: '',
   title: '',
+  type: 'discount',
+  theme: '',
   discountPct: '',
   productCodes: [],
   productDiscounts: [],
@@ -1471,6 +1474,9 @@ export default function ConfiguracionView({
     setProductPromotionForm({
       id: promotion.id || '',
       title: promotion.title || '',
+      type: promotion.type || 'discount',
+      theme: promotion.theme || '',
+      branchIds: promotion.branchIds || [],
       discountPct: promotion.discountPct ?? '',
       productCodes: Array.isArray(promotion.productCodes) ? promotion.productCodes : [],
       productDiscounts,
@@ -1852,7 +1858,7 @@ export default function ConfiguracionView({
       return;
     }
 
-    if (selectedProductCodes.length === 0) {
+    if (selectedProductCodes.length === 0 && productPromotionForm.type !== 'collection') {
       setMessage('Selecciona al menos un articulo para la promocion.');
       return;
     }
@@ -1860,7 +1866,7 @@ export default function ConfiguracionView({
     const invalidProductDiscount = productDiscounts.find(
       (assignment) => Number(assignment.discountPct || 0) <= 0
     );
-    if (invalidProductDiscount) {
+    if (invalidProductDiscount && productPromotionForm.type !== 'collection') {
       setMessage(`Define el porcentaje de descuento para ${invalidProductDiscount.code}.`);
       return;
     }
@@ -1875,6 +1881,9 @@ export default function ConfiguracionView({
         {
           id: productPromotionForm.id,
           title: promotionTitle,
+          type: productPromotionForm.type || 'discount',
+          theme: productPromotionForm.theme || '',
+          ...(productPromotionForm.branchIds ? { branchIds: productPromotionForm.branchIds } : {}),
           discountPct: Number(productPromotionForm.discountPct || 0),
           productCodes: selectedProductCodes,
           productDiscounts,
@@ -5539,6 +5548,7 @@ function ProductPromotionsManager({
   resetPromotionForm,
 }) {
   const [productSearch, setProductSearch] = useState('');
+  const isCollection = promotionForm.type === 'collection';
   const selectedCodes = Array.isArray(promotionForm.productCodes) ? promotionForm.productCodes : [];
   const selectedCodeSet = useMemo(() => new Set(selectedCodes), [selectedCodes]);
   const productDiscounts = Array.isArray(promotionForm.productDiscounts)
@@ -5659,10 +5669,13 @@ function ProductPromotionsManager({
           <div>
             <h2 style={{ margin: 0, fontSize: 22 }}>Promociones especiales</h2>
             <p style={{ margin: '4px 0 0', color: '#64748b', fontWeight: 700, lineHeight: 1.5 }}>
-              Crea descuentos porcentuales por articulo con vigencia para la tienda virtual.
+              Organiza selecciones destacadas o descuentos por artículo para la tienda virtual.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'start' }}>
+            <button type="button" className="cfg-button secondary" onClick={() => editPromotion(
+              promotions.find(p => p.id === CHRISTMAS_MENU_2026.id) || CHRISTMAS_MENU_2026
+            )}>Menú Navideño</button>
             <span className="cfg-badge">{activeCount} activas</span>
             <span className={`cfg-badge ${expiredCount > 0 ? 'off' : ''}`}>{expiredCount} vencidas</span>
             <button
@@ -5695,7 +5708,7 @@ function ProductPromotionsManager({
               const status = getStoreProductPromotionStatus(promotion);
               const statusClass = status === 'active' ? '' : 'off';
               const discountRange = getStoreProductPromotionDiscountRange(promotion);
-              const discountSummary = discountRange.varies
+              const discountSummary = promotion.type === 'collection' ? 'Selección destacada · sin descuento' : discountRange.varies
                 ? `${discountRange.minimum}% a ${discountRange.maximum}% por articulo`
                 : `${discountRange.maximum}% de descuento`;
               const promotionDiscounts = normalizeStoreProductDiscountAssignments(
@@ -5748,7 +5761,7 @@ function ProductPromotionsManager({
                           fontWeight: 900,
                         }}
                       >
-                        {assignment.code} · {assignment.discountPct}%
+                        {assignment.code}{promotion.type !== 'collection' && ` · ${assignment.discountPct}%`}
                       </span>
                     ))}
                   </div>
@@ -5781,7 +5794,22 @@ function ProductPromotionsManager({
           gap: 10,
         }}
       >
-        <h2 style={{ margin: 0, fontSize: 22 }}>Promocion especial</h2>
+        <h2 style={{ margin: 0, fontSize: 22 }}>{isCollection ? 'Selección de productos' : 'Promocion especial'}</h2>
+        <label style={{ display: 'grid', gap: 6 }}>
+          <span>Tipo de campaña</span>
+          <select className="cfg-select" value={promotionForm.type || 'discount'} onChange={event => updatePromotionForm('type', event.target.value)}>
+            <option value="discount">Promoción con descuento</option>
+            <option value="collection">Selección sin descuento</option>
+          </select>
+        </label>
+        {isCollection && <>
+          <p style={{ margin: 0, color: '#475569', lineHeight: 1.5 }}>Los productos conservan su precio. Podés guardar la lista vacía y agregar artículos después.</p>
+          <label style={{ display: 'grid', gap: 6 }}><span>Diseño de la selección</span>
+            <select className="cfg-select" value={promotionForm.theme || ''} onChange={event => updatePromotionForm('theme', event.target.value)}>
+              <option value="">Diseño habitual</option><option value="christmas">Navidad: anuncio y adornos en la tienda</option>
+            </select>
+          </label>
+        </>}
         <input
           className="cfg-input"
           value={promotionForm.title}
@@ -5789,7 +5817,7 @@ function ProductPromotionsManager({
           placeholder="Titulo de promocion (opcional)"
         />
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-          <label style={{ display: 'grid', gap: 6 }}>
+          {!isCollection && <label style={{ display: 'grid', gap: 6 }}>
             <span style={{ fontWeight: 800, color: '#0f172a' }}>Porcentaje inicial</span>
             <input
               className="cfg-input"
@@ -5801,7 +5829,7 @@ function ProductPromotionsManager({
               onChange={(event) => updatePromotionForm('discountPct', event.target.value)}
               placeholder="Ej. 10"
             />
-          </label>
+          </label>}
           <label style={{ display: 'grid', gap: 6 }}>
             <span style={{ fontWeight: 800, color: '#0f172a' }}>Orden</span>
             <input
@@ -5815,9 +5843,9 @@ function ProductPromotionsManager({
             />
           </label>
         </div>
-        <div style={{ color: '#64748b', fontSize: 13, fontWeight: 700, lineHeight: 1.5 }}>
+        {!isCollection && <div style={{ color: '#64748b', fontSize: 13, fontWeight: 700, lineHeight: 1.5 }}>
           El porcentaje inicial se asigna a los articulos nuevos. Luego puedes definir un porcentaje distinto para cada uno.
-        </div>
+        </div>}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <select
             className="cfg-select"
@@ -5869,8 +5897,8 @@ function ProductPromotionsManager({
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <strong style={{ color: '#0f172a' }}>Descuento por articulo</strong>
-              <button
+              <strong style={{ color: '#0f172a' }}>{isCollection ? 'Artículos del menú' : 'Descuento por articulo'}</strong>
+              {!isCollection && <button
                 type="button"
                 className="cfg-button secondary"
                 style={{ padding: '8px 10px' }}
@@ -5878,7 +5906,7 @@ function ProductPromotionsManager({
                 disabled={!promotionForm.discountPct}
               >
                 Aplicar {promotionForm.discountPct || 0}% a todos
-              </button>
+              </button>}
             </div>
             {selectedProducts.map((product) => (
               <div
@@ -5896,7 +5924,7 @@ function ProductPromotionsManager({
                   <strong style={{ display: 'block', overflowWrap: 'anywhere' }}>{product.name}</strong>
                   <span style={{ color: '#64748b', fontSize: 12, fontWeight: 800 }}>{product.code}</span>
                 </div>
-                <label style={{ position: 'relative' }}>
+                {isCollection ? <span style={{ color: '#475569', fontSize: 12 }}>Precio vigente</span> : <label style={{ position: 'relative' }}>
                   <span
                     style={{
                       position: 'absolute',
@@ -5930,7 +5958,7 @@ function ProductPromotionsManager({
                   >
                     %
                   </span>
-                </label>
+                </label>}
                 <button
                   type="button"
                   className="cfg-button secondary"
@@ -5994,7 +6022,7 @@ function ProductPromotionsManager({
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button type="submit" className="cfg-button" disabled={savingPromotion}>
-            {savingPromotion ? 'Guardando...' : 'Guardar promocion'}
+            {savingPromotion ? 'Guardando...' : isCollection ? 'Guardar selección' : 'Guardar promocion'}
           </button>
           <button type="button" className="cfg-button secondary" onClick={resetPromotionForm}>
             Nueva

@@ -12,7 +12,7 @@ export function isBlackNovemberSection(section) {
 }
 
 export const isRetailHomeCarousel = section =>
-  isBlackNovemberSection(section) || section.id === BOX_HOME_SECTION_ID;
+  section.collection === true || isBlackNovemberSection(section) || section.id === BOX_HOME_SECTION_ID;
 
 export function getRetailHomeSectionTitle(section) {
   const text = String(section.title || '').replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '').trim();
@@ -24,10 +24,11 @@ export function getRetailHomeSections(sections, isDashboard) {
   if (isDashboard) return sections;
   let regularIndex = 0;
   const visible = sections.filter(section => {
-    if (section.id === BOX_HOME_SECTION_ID) return true;
+    if (section.collection || section.id === BOX_HOME_SECTION_ID) return true;
     return regularIndex++ < 4 || isRetailHomePromotion(section);
   });
   return [
+    ...visible.filter(section => section.collection),
     ...visible.filter(isBlackNovemberSection),
     ...visible.filter(section => section.id === BOX_HOME_SECTION_ID),
     ...visible.filter(section => !isRetailHomeCarousel(section)),

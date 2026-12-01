@@ -1,6 +1,16 @@
 const clampDiscountPct = (value) =>
   Number(Math.min(100, Math.max(0, Number(value || 0) || 0)).toFixed(2));
 
+export const isStoreProductCollection = (promotion = {}) => promotion.type === 'collection';
+
+export const isStorePromotionInWindow = (promotion = {}, now = Date.now()) => {
+  if (promotion.active === false || promotion.deleted === true) return false;
+  const startsAt = promotion.startsAt ? Date.parse(promotion.startsAt) : 0;
+  const endsAt = promotion.endsAt ? Date.parse(promotion.endsAt) : 0;
+  if (Number.isNaN(startsAt) || Number.isNaN(endsAt)) return false;
+  return (!startsAt || now >= startsAt) && (!endsAt || now < endsAt);
+};
+
 export const isStorePromotionForBranch = (promotion = {}, branchId = '') => {
   const branches = normalizeStoreProductPromotionCodes(promotion.branchIds).map((id) => id.toLowerCase());
   return branches.length === 0 || branches.includes(String(branchId || '').trim().toLowerCase());
@@ -72,6 +82,8 @@ export const normalizeStoreProductDiscountAssignments = (
 };
 
 export const getStoreProductPromotionDiscountPct = (promotion = {}, code = '') => {
+  // Editorial collections never alter prices, even if an old editor left discount fields behind.
+  if (isStoreProductCollection(promotion)) return 0;
   const cleanCode = String(code || '').trim();
   if (!cleanCode) {
     return 0;
@@ -87,6 +99,7 @@ export const getStoreProductPromotionDiscountPct = (promotion = {}, code = '') =
 };
 
 export const getStoreProductPromotionDiscountRange = (promotion = {}) => {
+  if (isStoreProductCollection(promotion)) return { minimum: 0, maximum: 0, varies: false };
   const assignments = normalizeStoreProductDiscountAssignments(
     promotion.productDiscounts,
     promotion.productCodes,

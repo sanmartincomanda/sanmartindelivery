@@ -7,6 +7,7 @@ import {
   normalizeStoreProductPromotionCodes,
   isStorePromotionForBranch,
   normalizePromotionSealImage,
+  isStoreProductCollection,
 } from './storeProductPromotionCore';
 
 export {
@@ -14,6 +15,7 @@ export {
   getStoreProductPromotionDiscountRange,
   normalizeStoreProductDiscountAssignments,
   isStorePromotionForBranch,
+  isStoreProductCollection,
 } from './storeProductPromotionCore';
 
 export const STORE_PRODUCT_PROMOTIONS_PATH = 'storeProductPromotions';
@@ -98,6 +100,7 @@ export const normalizeStoreProductPromotion = (promotion = {}, fallback = {}, in
   const title = buildFallbackPromotionTitle(source, backup);
   const rawId = pickFirstNonEmptyString(source.id, backup.id, title);
   const id = normalizePromotionId(rawId);
+  const type = (source.type ?? backup.type) === 'collection' ? 'collection' : 'discount';
   const fallbackDiscountPct = Math.min(
     100,
     Math.max(0, Number(source.discountPct ?? backup.discountPct ?? 0) || 0)
@@ -116,12 +119,14 @@ export const normalizeStoreProductPromotion = (promotion = {}, fallback = {}, in
 
   return {
     id,
+    type,
+    theme: (source.theme ?? backup.theme) === 'christmas' ? 'christmas' : '',
     title: title || id,
     branchIds: normalizeStoreProductPromotionCodes(source.branchIds ?? backup.branchIds).map((id) => id.toLowerCase()),
     sealImage: normalizePromotionSealImage(source.sealImage ?? backup.sealImage),
     productCodes,
-    productDiscounts,
-    discountPct: roundMoney(fallbackDiscountPct),
+    productDiscounts: type === 'collection' ? productCodes.map(code => ({ code, discountPct: 0 })) : productDiscounts,
+    discountPct: type === 'collection' ? 0 : roundMoney(fallbackDiscountPct),
     active: source.active ?? backup.active ?? true,
     deleted: source.deleted ?? backup.deleted ?? false,
     sortOrder: Number(source.sortOrder ?? backup.sortOrder ?? (index + 1) * 10),
@@ -147,10 +152,9 @@ export const getStoreProductPromotionStatus = (promotion, now = Date.now()) => {
     !normalized.id ||
     normalized.active === false ||
     normalized.deleted === true ||
-    !normalized.productCodes.some(
+    (!isStoreProductCollection(normalized) && !normalized.productCodes.some(
       (code) => getStoreProductPromotionDiscountPct(normalized, code) > 0
-    ) ||
-    normalized.productCodes.length === 0
+    ))
   ) {
     return 'inactive';
   }
@@ -242,14 +246,14 @@ export async function saveStoreProductPromotion(promotion, existingPromotion = n
     throw new Error('No se pudo generar el titulo de la promocion.');
   }
 
-  if (normalized.productCodes.length === 0) {
+  if (normalized.productCodes.length === 0 && !isStoreProductCollection(normalized)) {
     throw new Error('Selecciona al menos un articulo para la promocion.');
   }
 
   const invalidProductCode = normalized.productCodes.find(
     (code) => getStoreProductPromotionDiscountPct(normalized, code) <= 0
   );
-  if (invalidProductCode) {
+  if (invalidProductCode && !isStoreProductCollection(normalized)) {
     throw new Error(`Define un porcentaje de descuento para el articulo ${invalidProductCode}.`);
   }
 

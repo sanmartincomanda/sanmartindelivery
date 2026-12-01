@@ -1,0 +1,37 @@
+/* A scoped seasonal skin; catalog prices and checkout keep their existing presentation. */
+.storefront-retail .retail-christmas { --christmas-gold: #b88c3e; }
+.storefront-retail .retail-christmas-hero {
+  position: relative; isolation: isolate; overflow: hidden; border-radius: 16px;
+  margin: 12px 0 24px; min-height: 285px; background: #0044c5; color: #fff9eb;
+}
+.storefront-retail .retail-christmas-hero-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 53%; z-index: -1; }
+.storefront-retail .retail-christmas-pine { position: absolute; left: 0; top: 0; width: 150px; height: 92px; pointer-events: none; }
+.storefront-retail .retail-christmas-hero-copy { position: relative; width: 52%; padding: 44px 0 30px 7%; }
+.storefront-retail .retail-christmas-eyebrow { display: block; font-size: 12px; font-weight: 700; letter-spacing: .11em; margin: 0 0 12px; }
+html body .storefront-retail.store-shell .retail-christmas-hero h2 { color: #fff9eb; font: 700 clamp(28px, 3.4vw, 48px)/1.02 Georgia, serif; letter-spacing: -.035em; margin: 0 0 20px; overflow-wrap: normal; }
+html body .storefront-retail.store-shell .retail-christmas-hero button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 44px; padding: 10px 16px; border: 0; border-radius: 8px; background: #fff2ca; color: #00358d; font-weight: 700; font-size: 14px; }
+.storefront-retail .retail-christmas-hero button:hover { background: #ffe5a2; }
+html body .storefront-retail .retail-christmas-hero button:focus-visible { outline-color: white !important; }
+.storefront-retail .retail-christmas-title { position: relative; display: inline-block; padding-bottom: 26px; }
+.storefront-retail .retail-christmas-hangers { position: absolute; bottom: 0; left: 1px; width: min(180px, 100%); height: 27px; overflow: visible; pointer-events: none; transform-origin: top center; animation: christmas-settle 650ms ease-out both; }
+.storefront-retail .retail-christmas .store-product-group-head { align-items: center; }
+.storefront-retail .retail-collection-empty { padding: 18px 0 24px; margin: 0; color: #586875; max-width: 55ch; line-height: 1.6; border-bottom: 1px solid #e7dfce; }
+@keyframes christmas-settle { from { transform: rotate(-3deg); opacity: .5; } to { transform: rotate(0); opacity: 1; } }
+@media (min-width: 1000px) {
+  .storefront-retail .retail-christmas-hero { min-height: 320px; }
+  .storefront-retail .retail-christmas-hero-copy { padding-top: 52px; }
+}
+@media (max-width: 640px) {
+  .storefront-retail .retail-christmas-hero { min-height: 248px; margin: 8px 0 22px; border-radius: 12px; }
+  .storefront-retail .retail-christmas-pine { width: 105px; height: 65px; }
+  .storefront-retail .retail-christmas-hero-copy { width: 62%; padding: 65px 0 20px 16px; }
+  .storefront-retail .retail-christmas-eyebrow { font-size: 9px; letter-spacing: .06em; margin-bottom: 9px; }
+  html body .storefront-retail.store-shell .retail-christmas-hero h2 { font-size: clamp(26px, 7vw, 33px); line-height: 1.05; margin-bottom: 16px; }
+  html body .storefront-retail.store-shell .retail-christmas-hero button { padding: 9px 10px; font-size: 12px; gap: 6px; }
+  .storefront-retail .retail-christmas-hero-image { object-position: 57% center; }
+  .storefront-retail .retail-christmas-hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, #0044c5 0%, rgb(0 68 197 / .95) 30%, transparent 65%); }
+  .storefront-retail .retail-christmas-title { padding-bottom: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .storefront-retail .retail-christmas-hangers { animation: none; }
+}

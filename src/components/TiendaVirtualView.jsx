@@ -6,6 +6,8 @@ import { Capacitor } from '@capacitor/core';
 import { canUseAppleSignIn, getAppleAuthErrorMessage } from '../services/appleSignIn.js';
 import RetailProductCard from './storefront/RetailProductCard';
 import RetailFoodStory from './storefront/RetailFoodStory';
+import { ChristmasHero, ChristmasTitle } from './storefront/RetailChristmas';
+import { getRetailCollections, getCollectionSections } from './storefront/retailCollections';
 import RetailPromoSeal from './storefront/RetailPromoSeal';
 import RetailSearchBox from './storefront/RetailSearchBox';
 import RetailQuickActions from './storefront/RetailQuickActions';
@@ -376,6 +378,7 @@ const getStoreCategoryKey = (category = {}) => {
 };
 
 const getStoreCategoryIconPath = (category = {}) => {
+  if (category.collection) return '/tienda/categorias/icons/menu-navideno.svg';
   const categoryKey = getStoreCategoryKey(category);
   return STORE_CATEGORY_ICON_BY_KEY[categoryKey] || '';
 };
@@ -2169,6 +2172,10 @@ export default function TiendaVirtualView({
     [activeProductPromotions, catalog, currentTimeMs, selectedBranch?.id]
   );
 
+  const retailCollections = useMemo(() => getRetailCollections(productPromotions, activeProducts, selectedBranch?.id, currentTimeMs),
+    [productPromotions, activeProducts, selectedBranch?.id, currentTimeMs]);
+  const christmasCollection = retailCollections.find(collection => collection.theme === 'christmas');
+
   const storeRewards = useMemo(
     () => mergeStoreRewards(rewardDefinitions, activeProducts),
     [activeProducts, rewardDefinitions]
@@ -2197,9 +2204,12 @@ export default function TiendaVirtualView({
           return 0;
         });
 
-      return [{ id: 'todos', label: 'Todos', subcategories: [] }, ...orderedCategories];
+      return [{ id: 'todos', label: 'Todos', subcategories: [] },
+        ...retailCollections.map(collection => ({ id: collection.categoryId, label: collection.title,
+          collection: true, productCodes: collection.products.map(product => product.code), subcategories: [] })),
+        ...orderedCategories];
     },
-    [categories]
+    [categories, retailCollections]
   );
 
   const selectedCategory = useMemo(
@@ -2215,7 +2225,7 @@ export default function TiendaVirtualView({
   }, [activeCategory, categoryOptions]);
 
   const subcategoryOptions = useMemo(() => {
-    if (activeCategory === 'todos') {
+    if (activeCategory === 'todos' || selectedCategory?.collection) {
       return [];
     }
 
@@ -2277,6 +2287,7 @@ export default function TiendaVirtualView({
       }
 
       counts[category.id] = activeProducts.filter((product) => {
+        if (category.collection) return category.productCodes.includes(product.code);
         if (category.id === 'promociones') {
           return product.promo || product.category === 'promociones' || product.hasSpecialPromotion;
         }
@@ -2294,6 +2305,7 @@ export default function TiendaVirtualView({
     }
 
     const scopedProducts = activeProducts.filter((product) => {
+      if (selectedCategory?.collection) return selectedCategory.productCodes.includes(product.code);
       if (activeCategory === 'promociones') {
         return product.promo || product.category === 'promociones' || product.hasSpecialPromotion;
       }
@@ -2310,7 +2322,7 @@ export default function TiendaVirtualView({
     });
 
     return counts;
-  }, [activeCategory, activeProducts, orderedSubcategoryOptions]);
+  }, [activeCategory, activeProducts, orderedSubcategoryOptions, selectedCategory]);
 
   const filteredProducts = useMemo(() => {
     const normalizedQuery = normalizeStorePriorityText(deferredQuery);
@@ -2322,6 +2334,7 @@ export default function TiendaVirtualView({
         activeCategory === 'todos' ||
         (activeCategory === 'promociones' &&
           (product.promo || product.category === 'promociones' || product.hasSpecialPromotion)) ||
+        (selectedCategory?.collection && selectedCategory.productCodes.includes(product.code)) ||
         product.category === activeCategory;
 
       const matchesSubcategory =
@@ -2344,6 +2357,9 @@ export default function TiendaVirtualView({
       return matchesCategory && matchesSubcategory && matchesSearch;
     });
 
+    if (selectedCategory?.collection) {
+      return matchingProducts.sort((a, b) => selectedCategory.productCodes.indexOf(a.code) - selectedCategory.productCodes.indexOf(b.code));
+    }
     if (activeCategory === BOX_CATEGORY_ID) {
       return orderBoxProductsForDisplay(matchingProducts);
     }
@@ -2384,7 +2400,7 @@ export default function TiendaVirtualView({
 
       return compareCatalogProducts(left, right);
     });
-  }, [activeCategory, activeProducts, activeSubcategory, deferredQuery, isDashboard, orderedSubcategoryOptions]);
+  }, [activeCategory, activeProducts, activeSubcategory, deferredQuery, isDashboard, orderedSubcategoryOptions, selectedCategory]);
 
   const hasActiveStoreSearch = deferredQuery.trim().length > 0;
   const showSearchResultsAsFlatList = activeCategory === 'todos' && hasActiveStoreSearch;
@@ -2401,6 +2417,7 @@ export default function TiendaVirtualView({
     }
 
     const productPromotionSections = activeProductPromotions
+      .filter(promotion => promotion.type !== 'collection')
       .map((promotion) => ({
         ...promotion,
         products: filteredProducts.filter(
@@ -2509,8 +2526,12 @@ export default function TiendaVirtualView({
       });
     }
 
-    return [...(boxSection ? [boxSection] : []), ...productPromotionSections, ...(comboSection ? [comboSection] : []), ...regularSections];
-  }, [activeCategory, activeProductPromotions, boxSalesEnabled, filteredProducts]);
+    const visibleCodes = new Set(filteredProducts.map(product => product.code));
+    const collectionSections = getCollectionSections(retailCollections).map(section => ({
+      ...section, products: section.products.filter(product => visibleCodes.has(product.code)),
+    }));
+    return [...collectionSections, ...(boxSection ? [boxSection] : []), ...productPromotionSections, ...(comboSection ? [comboSection] : []), ...regularSections];
+  }, [activeCategory, activeProductPromotions, boxSalesEnabled, filteredProducts, retailCollections]);
 
   const visibleHomeSections = getRetailHomeSections(groupedAllProductsSections, isDashboard);
   const homeHasGoldSection = visibleHomeSections.some(isRetailGoldSection);
@@ -9856,7 +9877,7 @@ export default function TiendaVirtualView({
 
       <div
         ref={pageTopRef}
-        className={`store-page ${cartItems.length > 0 ? 'with-floating-cart' : ''} ${
+        className={`store-page ${christmasCollection && !isDashboard ? 'retail-christmas' : ''} ${cartItems.length > 0 ? 'with-floating-cart' : ''} ${
           showMobileBottomNav ? 'with-mobile-nav' : ''
         }`}
       >
@@ -10124,6 +10145,9 @@ export default function TiendaVirtualView({
             onOffers={() => { if (!retailHomeBusy) { goToRetailHome(); setQuickTarget('promotions'); } }}
             onOrders={openCustomerOrders} onGold={() => openRewardsPanel()} />}
 
+          {!isDashboard && christmasCollection && mobileNavSection === 'home' && activeCategory === 'todos' && !deferredQuery &&
+            <ChristmasHero onBrowse={() => openStoreGroupCatalog({ targetCategory: christmasCollection.categoryId, targetSubcategory: 'todas' })} />}
+
           {showAppDownloadLinks && mobileNavSection === 'home' && activeCategory === 'todos' && !deferredQuery && (
             <section className="store-app-downloads" aria-label="Descargar la aplicación Carnes San Martín">
               <span className="store-app-downloads-title">Llevá San Martín en tu teléfono</span>
@@ -10185,8 +10209,8 @@ export default function TiendaVirtualView({
             </div>
           ) : filteredProducts.length === 0 ? (
             <div className="store-empty" role="status">
-              <strong>No encontramos productos</strong>
-              <span>Prueba con otro nombre, codigo o categoria.</span>
+              <strong>{selectedCategory?.collection && !deferredQuery ? 'Estamos preparando este menú' : 'No encontramos productos'}</strong>
+              <span>{selectedCategory?.collection && !deferredQuery ? 'Muy pronto vas a encontrar aquí nuestra selección. Mientras tanto, explorá nuestros cortes.' : 'Prueba con otro nombre, codigo o categoria.'}</span>
               <button
                 type="button"
                 className="store-button secondary"
@@ -10224,7 +10248,7 @@ export default function TiendaVirtualView({
                         <span className="store-product-group-kicker">{isPromotionSection ? 'Promociones' : section.kicker}</span>
                         <h3 className={`store-product-group-title${isBoxSection ? ' retail-box-home-title' : ''}`} tabIndex={-1}>
                           {isBoxSection && <img src="/tienda/categorias/icons/cajas.svg" alt="" width="27" height="27" />}
-                          {isDashboard ? section.title : getRetailHomeSectionTitle(section)}
+                          {!isDashboard && christmasCollection ? <ChristmasTitle>{getRetailHomeSectionTitle(section)}</ChristmasTitle> : isDashboard ? section.title : getRetailHomeSectionTitle(section)}
                         </h3>
                       </div>
                       <div className="store-product-group-actions">
@@ -10246,7 +10270,7 @@ export default function TiendaVirtualView({
                         )}
                       </div>
                     </div>
-                    {isHorizontalSection ? <RetailProductRail title={section.title}>
+                    {section.collection && section.products.length === 0 ? <p className="retail-collection-empty">Estamos preparando una selección para compartir. Pronto encontrarás aquí los cortes del menú.</p> : isHorizontalSection ? <RetailProductRail title={section.title}>
                       {visibleProducts.map((product) => renderStoreProductTile(product))}
                     </RetailProductRail> : <div className={`store-grid${showAllPromotionProducts ? ' retail-promotion-grid' : ''}`}>
                       {visibleProducts.map((product) => renderStoreProductTile(product))}

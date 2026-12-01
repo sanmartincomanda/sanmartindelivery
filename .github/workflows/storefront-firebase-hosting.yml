@@ -34,6 +34,9 @@ jobs:
       - name: Verify combined release
         run: npm run test:web-release && npm run test:retail-home && npm run test:retail-profile && npm run test:store-editorial && npm run test:manual-route
 
+      - name: Verify editorial collections preserve prices
+        run: npm run test:store-collections
+
       - name: Deploy live site
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
