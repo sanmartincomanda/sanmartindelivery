@@ -59,7 +59,8 @@ const sections = ['promo-a', 'res-gold', 'res-diaria', 'promo-b', 'promo-c', 'st
 assert.deepEqual(getRetailHomeSections([{ id: BOX_HOME_SECTION_ID }, ...sections], false),
   [{ id: BOX_HOME_SECTION_ID }, ...getRetailHomeSections(sections, false)], 'Boxes do not push existing sections off Home');
 const storeSource = await readFile('src/components/TiendaVirtualView.jsx', 'utf8');
-assert.match(storeSource, /return \[\.\.\.\(boxSection \? \[boxSection\] : \[\]\), \.\.\.productPromotionSections/);
+assert.match(storeSource, /return \[\.\.\.collectionSections, \.\.\.\(boxSection \? \[boxSection\] : \[\]\), \.\.\.productPromotionSections/,
+  'Seasonal collections precede boxes, while boxes remain ahead of ordinary product promotions');
 assert.ok(storeSource.includes('if (boxCodes.has(productCode) ||'), 'Box products must not be duplicated in regular rails');
 assert.ok(storeSource.includes('targetCategory: BOX_CATEGORY_ID'));
 assert.match(storeSource, /if \(activeCategory === BOX_CATEGORY_ID\) \{\s*return orderBoxProductsForDisplay\(matchingProducts\);/,
