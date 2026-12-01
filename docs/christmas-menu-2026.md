@@ -2,7 +2,7 @@
 
 ## Administration
 
-AdminTV > Tienda virtual > Promo Tienda > Menu Navideno.
+AdminTV > Marketing > Promociones (Promos de tienda) > Menu Navideno.
 Campaign type: `collection` (Seleccion sin descuento). Add/remove catalog
 products, edit the title, order, dates or active switch, then save. Prices remain
 the current branch prices. Existing real promotions may still apply to products;
@@ -65,3 +65,13 @@ Remaining: real-device iOS/Android testing and store submissions are separate
 from a successful web deployment. No test customer order is needed to add the
 menu. Admin save logic is tested with an in-memory database, not by altering
 production product selections for QA.
+
+## Published verification
+
+Created the empty campaign using the authenticated existing admin service, then
+verified the stored zero discount, empty membership and branch scope. Production
+storefront in Granada and Nindiri shows the menu first and the Christmas hero.
+Opened live AdminTV > Marketing > Promociones > Menu Navideno: active, visible,
+zero products, selection-without-discount type, editable dates/theme. Did not
+save trial selections or change prices. Release 97b8984 was verified on both
+custom domains after the Netlify production deployment; GitHub main is updated.

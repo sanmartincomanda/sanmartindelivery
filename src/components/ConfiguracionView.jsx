@@ -5673,7 +5673,7 @@ function ProductPromotionsManager({
             </p>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'start' }}>
-            <button type="button" className="cfg-button secondary" onClick={() => editPromotion(
+            <button type="button" className="cfg-button secondary" style={{ background: '#eef4ff', color: '#0044c5', boxShadow: 'none' }} onClick={() => editPromotion(
               promotions.find(p => p.id === CHRISTMAS_MENU_2026.id) || CHRISTMAS_MENU_2026
             )}>Menú Navideño</button>
             <span className="cfg-badge">{activeCount} activas</span>
