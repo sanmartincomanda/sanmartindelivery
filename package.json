@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "test:christmas-banner": "node scripts/testChristmasBanner.mjs",
     "test:store-collections": "node scripts/testStoreCollections.mjs && node scripts/testStoreCollectionsUI.mjs",
     "store:seed:christmas-menu": "node scripts/seedChristmasMenu.mjs",
     "branding:generate": "node scripts/generateDeliveryBranding.mjs",

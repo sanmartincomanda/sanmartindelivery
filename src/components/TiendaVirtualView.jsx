@@ -7,6 +7,8 @@ import { canUseAppleSignIn, getAppleAuthErrorMessage } from '../services/appleSi
 import RetailProductCard from './storefront/RetailProductCard';
 import RetailFoodStory from './storefront/RetailFoodStory';
 import { ChristmasHero, ChristmasTitle } from './storefront/RetailChristmas';
+import RetailChristmasBanner from './storefront/RetailChristmasBanner.jsx';
+import { getChristmasBannerIndex } from './storefront/retailChristmasBanner.js';
 import { getRetailCollections, getCollectionSections } from './storefront/retailCollections';
 import RetailPromoSeal from './storefront/RetailPromoSeal';
 import RetailSearchBox from './storefront/RetailSearchBox';
@@ -2535,6 +2537,7 @@ export default function TiendaVirtualView({
 
   const visibleHomeSections = getRetailHomeSections(groupedAllProductsSections, isDashboard);
   const homeHasGoldSection = visibleHomeSections.some(isRetailGoldSection);
+  const christmasBannerIndex = getChristmasBannerIndex(visibleHomeSections);
 
   useEffect(() => {
     if (activeCategory !== 'todos') {
@@ -10295,6 +10298,9 @@ export default function TiendaVirtualView({
                       </div>
                     )}
                   </section>
+                  {!isDashboard && sectionIndex === christmasBannerIndex && (
+                    <RetailChristmasBanner onBrowse={() => setQuickTarget('promotions')} />
+                  )}
                   {!isDashboard && !homeHasGoldSection && sectionIndex === visibleHomeSections.length - 1 && (
                     <RetailFoodStory variant="grill" onBrowse={() => openStoreGroupCatalog(RETAIL_EDITORIAL_TARGETS.grill)} />
                   )}

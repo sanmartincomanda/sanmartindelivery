@@ -1,4 +1,22 @@
 /* A scoped seasonal skin; catalog prices and checkout keep their existing presentation. */
+.storefront-retail .retail-christmas-discount-banner { width: 100%; min-width: 0; margin: 4px 0 12px; }
+html body .storefront-retail.store-shell .retail-christmas-discount-banner button {
+  display: block; width: 100%; padding: 0; border: 0; border-radius: 12px;
+  overflow: hidden; background: #071b14; color: #fff; cursor: pointer; text-align: left;
+  box-shadow: none; transition: opacity 150ms ease;
+}
+.storefront-retail .retail-christmas-discount-banner button:active { opacity: .9; }
+.storefront-retail .retail-christmas-discount-banner img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 1; object-fit: contain; }
+.storefront-retail .retail-christmas-discount-mobile { display: none; }
+@media (max-width: 640px) {
+  .storefront-retail .retail-christmas-discount-mobile { display: grid; padding: 14px 16px 16px; gap: 5px; }
+  .storefront-retail .retail-christmas-discount-mobile strong { font-size: 16px; line-height: 1.3; color: #fff; }
+  .storefront-retail .retail-christmas-discount-mobile small { font-size: 13px; color: #f3d583; }
+  .storefront-retail .retail-christmas-discount-action { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-top: 6px; border-top: 1px solid #345044; font-size: 14px; font-weight: 700; color: #f3d583; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html body .storefront-retail.store-shell .retail-christmas-discount-banner button { transition: none; }
+}
 .storefront-retail .retail-christmas { --christmas-gold: #b88c3e; }
 .storefront-retail .retail-christmas-hero {
   position: relative; isolation: isolate; overflow: hidden; border-radius: 16px;
