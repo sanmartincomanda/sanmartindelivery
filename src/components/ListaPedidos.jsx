@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { get, onValue, ref, update } from 'firebase/database';
 import { database } from '../firebase';
 import { buildGoogleMapsPlaceUrl, hasLocation } from '../services/geo';
@@ -24,6 +24,7 @@ import StoreOrderDetails from './StoreOrderDetails';
 import { getOrderTraceChannelLabel } from '../services/orderTraceability.js';
 import { getOrderPreparerName } from '../services/kitchenStaff';
 import { isWrongPinError, verifyStaffPin } from '../services/staffSecurity.js';
+import './ListaPedidos.css';
 
 const LIST_THEME = SAN_MARTIN_THEME;
 
@@ -186,6 +187,62 @@ const getListStatusConfig = (pedido = {}) => {
   return baseConfig;
 };
 
+// Lista y detalle: orden de los grupos, tono y textos de cada estado.
+const STATUS_GROUP_ORDER = ['Pendiente', 'En preparación', 'Preparado', 'Enviado', 'Entregado', 'Cancelado'];
+const STATUS_TONES = {
+  Pendiente: 'new',
+  'En preparación': 'prep',
+  Preparado: 'ready',
+  Enviado: 'sent',
+  Entregado: 'done',
+  Cancelado: 'cancel',
+};
+const PHONE_LAYOUT_QUERY = '(max-width: 760px)';
+const DETAIL_HISTORY_KEY = 'listaPedidosDetail';
+
+const getOrderStatusName = (pedido = {}) => pedido.estado || 'Pendiente';
+
+const getOrderEntryTime = (pedido = {}) => {
+  const explicit = String(pedido.timestampIngreso || pedido.hora || '').trim();
+  if (explicit) return explicit;
+  const ms = Number(pedido.timestampIngresoMs || 0);
+  return ms > 0 ? new Date(ms).toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit' }) : '';
+};
+
+const getModalityLabel = (pedido = {}) => {
+  if (isRouteSanMartinOrder(pedido)) return 'Ruta San Martín';
+  if (isPickupOrder(pedido)) return 'Retiro en tienda';
+  return 'Delivery';
+};
+
+const hasOrderDiscount = (pedido = {}) =>
+  Number(pedido.descuentoCupon || 0) > 0 || Boolean(pedido.discountBenefit);
+
+const readPhoneLayout = () =>
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(PHONE_LAYOUT_QUERY).matches
+    : false;
+
+function usePhoneLayout() {
+  const [isPhone, setIsPhone] = useState(readPhoneLayout);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const query = window.matchMedia(PHONE_LAYOUT_QUERY);
+    const handleChange = () => setIsPhone(query.matches);
+    handleChange();
+    if (query.addEventListener) query.addEventListener('change', handleChange);
+    else query.addListener(handleChange);
+    return () => {
+      if (query.removeEventListener) query.removeEventListener('change', handleChange);
+      else query.removeListener(handleChange);
+    };
+  }, []);
+  return isPhone;
+}
+
+const readDetailFromHistory = () =>
+  typeof window !== 'undefined' ? window.history.state?.[DETAIL_HISTORY_KEY] || null : null;
+
 export default function ListaPedidos({ pedidos = [] }) {
   const [orderScope, setOrderScope] = useState('delivery');
   const [filtro, setFiltro] = useState('por_enviar');
@@ -201,6 +258,10 @@ export default function ListaPedidos({ pedidos = [] }) {
   const [selectedRouteOrderKeys, setSelectedRouteOrderKeys] = useState(() => new Set());
   const [bulkSendingRoute, setBulkSendingRoute] = useState(false);
   const [bulkRouteError, setBulkRouteError] = useState('');
+  const isPhoneLayout = usePhoneLayout();
+  const [selectedOrderKey, setSelectedOrderKey] = useState(() => (readPhoneLayout() ? readDetailFromHistory() : null));
+  const [searchQuery, setSearchQuery] = useState('');
+  const detailHistoryRef = useRef(Boolean(readDetailFromHistory()));
 
   const orderGroups = partitionRouteSanMartinOrders(pedidos);
   const scopedPedidos = orderGroups[orderScope];
@@ -572,31 +633,6 @@ export default function ListaPedidos({ pedidos = [] }) {
     return (parseInt(b.id) || 0) - (parseInt(a.id) || 0);
   });
 
-  const stats = {
-    pendientes: scopedPedidos.filter(p => (p.estado || 'Pendiente') === 'Pendiente').length,
-    preparando: scopedPedidos.filter(p => p.estado === 'En preparación').length,
-    preparados: scopedPedidos.filter(p => p.estado === 'Preparado').length,
-    enviados: enviadosCount,
-    entregados: entregadosCount,
-    cancelados: canceladosCount
-  };
-
-  // Función para obtener color según método de pago
-  const getMetodoPagoColor = (metodo) => {
-    const colores = {
-      'Efectivo': '#10b981', // Verde
-      'EFECTIVO': '#10b981',
-      'TARJETA': '#3b82f6',
-      'POS BAC': '#3b82f6',  // Azul
-      'POS BANPRO': '#3b82f6',
-      'POS LAFISE': '#3b82f6',
-      'LINK DE PAGO': '#8b5cf6', // Púrpura
-      'TRANSFERENCIA': '#f59e0b', // Naranja
-      'CREDITO': '#ec4899'  // Rosa
-    };
-    return colores[metodo] || '#64748b'; // Gris por defecto
-  };
-
   const getPedidoDetalle = (pedido = {}) => {
     const observaciones = String(pedido.observaciones || '').trim();
 
@@ -629,6 +665,433 @@ export default function ListaPedidos({ pedidos = [] }) {
     }
 
     return [detalle, '', 'Notas del cliente:', observaciones].filter(Boolean).join('\n');
+  };
+
+  // ---- Lista y detalle (solo presentación: las acciones usan los mismos manejadores) ----
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const pedidosVisibles = normalizedSearch
+    ? pedidosOrdenados.filter((pedido) =>
+        `${formatOrderNumber(pedido)} ${pedido.cliente || ''} ${pedido.telefono || ''}`.toLowerCase().includes(normalizedSearch)
+      )
+    : pedidosOrdenados;
+
+  const orderGroupsByStatus = (() => {
+    const groups = new Map();
+    pedidosVisibles.forEach((pedido) => {
+      const status = getOrderStatusName(pedido);
+      if (!groups.has(status)) groups.set(status, []);
+      groups.get(status).push(pedido);
+    });
+    const rank = (status) => {
+      const index = STATUS_GROUP_ORDER.indexOf(status);
+      return index === -1 ? STATUS_GROUP_ORDER.length : index;
+    };
+    return [...groups.entries()]
+      .sort(([left], [right]) => rank(left) - rank(right))
+      .map(([status, orders]) => ({ status, orders }));
+  })();
+  const pedidosEnLista = orderGroupsByStatus.flatMap((group) => group.orders);
+
+  const selectedPedido = pedidos.find((pedido) => pedido.firebaseKey === selectedOrderKey) || null;
+  const detailPedido = selectedPedido || (isPhoneLayout ? null : pedidosEnLista[0] || null);
+
+  useEffect(() => {
+    const handlePopState = (event) => {
+      const key = event.state?.[DETAIL_HISTORY_KEY] || null;
+      detailHistoryRef.current = Boolean(key);
+      setSelectedOrderKey(key);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const openOrderDetail = (firebaseKey) => {
+    if (!firebaseKey) return;
+    if (isPhoneLayout) {
+      const currentState = window.history.state || {};
+      if (currentState[DETAIL_HISTORY_KEY]) {
+        window.history.replaceState({ ...currentState, [DETAIL_HISTORY_KEY]: firebaseKey }, '');
+      } else {
+        window.history.pushState({ ...currentState, [DETAIL_HISTORY_KEY]: firebaseKey }, '');
+      }
+      detailHistoryRef.current = true;
+      window.scrollTo(0, 0);
+    }
+    setSelectedOrderKey(firebaseKey);
+  };
+
+  const closeOrderDetail = () => {
+    if (detailHistoryRef.current && window.history.state?.[DETAIL_HISTORY_KEY]) {
+      window.history.back();
+      return;
+    }
+    detailHistoryRef.current = false;
+    setSelectedOrderKey(null);
+  };
+
+  const resetOrderSelection = () => {
+    if (!isPhoneLayout) setSelectedOrderKey(null);
+  };
+
+  const getOrderView = (pedido) => {
+    const status = getOrderStatusName(pedido);
+    const storeProductItems = getStoreProductItems(pedido);
+    return {
+      status,
+      tone: STATUS_TONES[status] || 'done',
+      config: getListStatusConfig(pedido),
+      pickupOrder: isPickupOrder(pedido),
+      routeOrder: isRouteSanMartinOrder(pedido),
+      cancellationSource: status === 'Cancelado' ? getCancellationSource(pedido) : null,
+      storeProductItems,
+      displayItemsCount: getStoreDisplayItems(pedido).length,
+      isStructuredStoreOrder: pedido.canal === 'tienda_virtual' &&
+        (getStoreDisplayItems(pedido).length > 0 || getStoreRewardItems(pedido).length > 0),
+      canEditOrder: orderScope === 'delivery' && isPorEnviar(pedido),
+      storeSyncEntry: storeSyncState[pedido.firebaseKey] || {},
+      whatsappPhone: pedido.telefono ? buildCustomerWhatsappPhone(pedido.telefono) : '',
+      elapsedText: `${getTimeElapsed(pedido.timestamp)} ${status === 'Cancelado'
+        ? 'cancelado'
+        : status === 'Entregado'
+          ? (isPickupOrder(pedido) ? 'recogido' : 'entregado')
+          : status === 'Enviado'
+            ? 'enviado'
+            : 'en cola'}`.trim(),
+    };
+  };
+
+  const openDriverModal = (pedido) => {
+    setModalRepartidor(pedido.firebaseKey);
+    setRepartidorSeleccionado(null);
+  };
+
+  const renderRouteCheckbox = (pedido, extraClass = '') => (
+    <label className={`lp-route-check ${extraClass}`.trim()} onClick={(event) => event.stopPropagation()}>
+      <input
+        type="checkbox"
+        checked={selectedRouteOrderKeys.has(pedido.firebaseKey)}
+        onChange={() => toggleRouteOrder(pedido.firebaseKey)}
+        disabled={bulkSendingRoute}
+        aria-label={`Seleccionar pedido ${formatOrderNumber(pedido)} para Ruta San Martin`}
+      />
+      Incluir en salida
+    </label>
+  );
+
+  const renderOrderRow = (pedido) => {
+    const view = getOrderView(pedido);
+    const isSelected = detailPedido?.firebaseKey === pedido.firebaseKey;
+    const entryTime = getOrderEntryTime(pedido);
+    return (
+      <div
+        key={pedido.firebaseKey}
+        className={`lp-row${isSelected ? ' is-selected' : ''}${animatingCards.has(pedido.firebaseKey) ? ' is-updating' : ''}`}
+        data-tone={view.tone}
+      >
+        <button
+          type="button"
+          className="lp-row__open"
+          onClick={() => openOrderDetail(pedido.firebaseKey)}
+          aria-current={isSelected ? 'true' : undefined}
+          aria-label={`Pedido ${formatOrderNumber(pedido)}, ${pedido.cliente || 'sin nombre'}, ${view.config.label}`}
+        >
+          <span className="lp-row__top">
+            <strong className="lp-row__number">#{formatOrderNumber(pedido)}</strong>
+            {entryTime && <span className="lp-row__time">{entryTime}</span>}
+            <span className="lp-row__status">{view.config.label}</span>
+          </span>
+          <span className="lp-row__customer">
+            <strong>{pedido.cliente || 'Sin nombre'}</strong>
+            {view.displayItemsCount > 0 && (
+              <small>{view.displayItemsCount} {view.displayItemsCount === 1 ? 'artículo' : 'artículos'}</small>
+            )}
+          </span>
+          <span className="lp-row__meta">
+            <span className="lp-tag">{getOrderTraceChannelLabel(pedido)}</span>
+            {view.pickupOrder && <span className="lp-tag">Retiro en tienda</span>}
+            {view.routeOrder && (
+              <span className="lp-tag lp-tag--blue">Ruta {pedido.scheduledDeliveryDate || ''} {pedido.scheduledWindowLabel || ''}</span>
+            )}
+            {pedido.canal === 'tienda_virtual' && pedido.storeBranchName && (
+              <span className="lp-tag">{pedido.storeBranchShortName || pedido.storeBranchCity || pedido.storeBranchName}</span>
+            )}
+            {pedido.rewardRedemption && <span className="lp-tag lp-tag--gold">Premio Gold</span>}
+            {pedido.firstOrderReward && <span className="lp-tag lp-tag--gold">Regalo 1.ª compra</span>}
+            {hasOrderDiscount(pedido) && <span className="lp-tag lp-tag--blue">Descuento</span>}
+            {isPoketPaymentConfirmed(pedido) && <span className="lp-tag lp-tag--ok">Pagado</span>}
+            {pedido.deliveryManualWithoutPin && <span className="lp-tag lp-tag--warn">Tarifa pendiente</span>}
+            {view.status === 'Enviado' && pedido.repartidor && <span className="lp-tag">🛵 {pedido.repartidor}</span>}
+            {view.cancellationSource && <span className="lp-tag lp-tag--danger">{view.cancellationSource.label}</span>}
+          </span>
+          <span className="lp-row__elapsed">{view.elapsedText}</span>
+        </button>
+        {orderScope === 'route' && view.status === 'Preparado' && renderRouteCheckbox(pedido, 'lp-route-check--row')}
+      </div>
+    );
+  };
+
+  const renderOrderDetail = (pedido) => {
+    if (!pedido) {
+      return (
+        <section className="lp-detail lp-detail--empty" aria-label="Detalle del pedido">
+          <strong>Elegí un pedido</strong>
+          <span>Su detalle y sus acciones aparecen aquí.</span>
+        </section>
+      );
+    }
+
+    const view = getOrderView(pedido);
+    const { status, config, pickupOrder, cancellationSource, storeProductItems, isStructuredStoreOrder, canEditOrder, storeSyncEntry } = view;
+    const entryTime = getOrderEntryTime(pedido);
+    const isWhatsappBusy = isQuoteActionBusy(pedido.firebaseKey, 'whatsapp');
+    const canCancelOrder = status !== 'Entregado' && status !== 'Cancelado';
+    const waitingText = status === 'Pendiente'
+      ? 'Esperando preparación en Cocina'
+      : status === 'En preparación'
+        ? `En preparación${pedido.cocinero ? ` con ${getOrderPreparerName(pedido)}` : ''}`
+        : status === 'Enviado'
+          ? `En camino${pedido.repartidor ? ` con ${pedido.repartidor}` : ''}`
+          : status === 'Entregado'
+            ? (pickupOrder ? 'Pedido recogido' : 'Pedido entregado')
+            : status === 'Cancelado'
+              ? 'Pedido anulado'
+              : '';
+
+    return (
+      <section className="lp-detail" aria-label={`Pedido ${formatOrderNumber(pedido)}`} data-tone={view.tone}>
+        <header className="lp-detail__head">
+          {isPhoneLayout && (
+            <button type="button" className="lp-back" onClick={closeOrderDetail} aria-label="Volver a la lista">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+              Pedidos
+            </button>
+          )}
+          <h2>#{formatOrderNumber(pedido)}</h2>
+          <span className="lp-status">{config.label}</span>
+          <span className="lp-tag">{getOrderTraceChannelLabel(pedido)}</span>
+          <span className="lp-detail__time">
+            {entryTime ? `Ingresó ${entryTime} · ` : ''}{view.elapsedText}
+          </span>
+        </header>
+
+        {isPoketPaymentConfirmed(pedido) && (
+          <div className="lp-detail__badge">
+            <PoketPaymentBadge order={pedido} />
+          </div>
+        )}
+
+        <div className="lp-detail__body">
+          {(pedido.deliveryManualWithoutPin || cancellationSource || view.routeOrder || pedido.canal === 'tienda_virtual') && (
+            <div className="lp-notices">
+              {pedido.deliveryManualWithoutPin && (
+                <p className="lp-notice lp-notice--warn">ENTREGA MANUAL SIN PIN - TARIFA PENDIENTE</p>
+              )}
+              {cancellationSource && (
+                <p className="lp-notice lp-notice--danger">
+                  {cancellationSource.label}{cancellationSource.detail ? ` · ${cancellationSource.detail}` : ''}
+                </p>
+              )}
+              {view.routeOrder && (
+                <p className="lp-notice lp-notice--blue">
+                  RUTA SAN MARTIN · Entrega {pedido.scheduledDeliveryDate} · {pedido.scheduledWindowLabel || 'Franja pendiente'}
+                </p>
+              )}
+              {pedido.canal === 'tienda_virtual' && (
+                <p className="lp-notice">
+                  {pedido?.sicarQuote?.cotId
+                    ? `Cotizacion SICAR #${pedido.sicarQuote.cotId}`
+                    : pedido?.sicarQuote?.status === 'pending'
+                      ? 'Cotizacion SICAR en cola'
+                      : 'Pendiente cotizacion SICAR'}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="lp-customer">
+            <div className="lp-customer__info">
+              <strong>{pedido.cliente || 'Sin nombre'}</strong>
+              {pedido.telefono && <span>{pedido.telefono}</span>}
+              {pedido.direccion && pedido.direccion !== '-' && <span>{pedido.direccion}</span>}
+              <span className="lp-customer__code">{pedido.clienteCodigo || 'Sin código'}</span>
+            </div>
+            <div className="lp-customer__contact">
+              {pedido.telefono && (
+                <a className="lp-btn" href={`tel:${String(pedido.telefono).replace(/[^\d+]/g, '')}`}>
+                  Llamar
+                </a>
+              )}
+              {pedido.telefono && view.whatsappPhone && (
+                <a
+                  className="lp-btn"
+                  href={`https://wa.me/${view.whatsappPhone}?text=${encodeURIComponent(
+                    `Hola ${pedido.cliente || ''}, te contactamos de Carnes San Martin sobre tu pedido #${formatOrderNumber(pedido)}.`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  WhatsApp
+                </a>
+              )}
+              {hasLocation(pedido.ubicacion) && (
+                <a className="lp-btn" href={buildGoogleMapsPlaceUrl(pedido.ubicacion)} target="_blank" rel="noreferrer">
+                  Abrir mapa
+                </a>
+              )}
+            </div>
+          </div>
+
+          <dl className="lp-facts">
+            <div>
+              <dt>Modalidad</dt>
+              <dd>{getModalityLabel(pedido)}</dd>
+            </div>
+            <div>
+              <dt>Pago</dt>
+              <dd>{pedido.metodoPago || 'Efectivo'}</dd>
+            </div>
+            <div>
+              <dt>Repartidor</dt>
+              <dd>{pedido.repartidor || 'Sin asignar'}</dd>
+            </div>
+            {pedido.cocinero && (
+              <div>
+                <dt>Preparado por</dt>
+                <dd>{getOrderPreparerName(pedido)}</dd>
+              </div>
+            )}
+          </dl>
+
+          <section className="lp-items" aria-label="Detalle del pedido">
+            <h3>Detalle del pedido</h3>
+            {isStructuredStoreOrder ? (
+              <>
+                <StoreOrderDetails
+                  pedido={pedido}
+                  editable={canEditOrder && storeProductItems.length > 0}
+                  busy={storeSyncEntry.busy}
+                  getDraftValue={getStoreDraftValue}
+                  onDraftChange={handleStoreDraftChange}
+                />
+                {canEditOrder && storeProductItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyStoreActualQuantities(pedido)}
+                    disabled={storeSyncEntry.busy}
+                    className="lp-btn lp-btn--primary lp-btn--block"
+                  >
+                    {storeSyncEntry.busy ? 'Sincronizando cotización...' : 'Guardar cantidades y sincronizar SICAR'}
+                  </button>
+                )}
+                {storeSyncEntry.error && <p role="alert" className="lp-message lp-message--error">{storeSyncEntry.error}</p>}
+                {storeSyncEntry.success && <p role="status" className="lp-message lp-message--ok">{storeSyncEntry.success}</p>}
+              </>
+            ) : editingId === pedido.firebaseKey && canEditOrder ? (
+              <div className="lp-edit">
+                <textarea
+                  value={editText}
+                  onChange={(event) => setEditText(event.target.value)}
+                  aria-label="Editar detalle del pedido"
+                />
+                <div className="lp-edit__actions">
+                  <button type="button" className="lp-btn" onClick={() => setEditingId(null)}>
+                    Cancelar
+                  </button>
+                  <button type="button" className="lp-btn lp-btn--primary" onClick={() => {
+                    updateCampo(pedido.firebaseKey, 'pedido', editText);
+                    setEditingId(null);
+                  }}>
+                    Guardar cambios
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <pre className={`lp-text${status === 'Cancelado' ? ' is-muted' : ''}`}>
+                  {getPedidoDetalle(pedido) || 'Sin detalle'}
+                </pre>
+                {pedido.total && (
+                  <p className="lp-text-total">
+                    <span>Total</span>
+                    <strong>C${Number(pedido.total).toFixed(2)}</strong>
+                  </p>
+                )}
+                {canEditOrder && pedido.canal !== 'tienda_virtual' && (
+                  <button type="button" className="lp-btn" onClick={() => {
+                    setEditingId(pedido.firebaseKey);
+                    setEditText(String(pedido.pedido || '').trim());
+                  }}>
+                    Editar pedido
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+
+          {pedido.canal === 'tienda_virtual' && status !== 'Cancelado' && (
+            <section className="lp-sicar" aria-label="Total con SICAR">
+              <p>La app se actualiza automaticamente cuando guardas cambios en la cotizacion de SICAR.</p>
+              <button
+                type="button"
+                onClick={() => handleActualizarTotalWhatsapp(pedido)}
+                className="lp-btn lp-btn--whatsapp"
+                disabled={isWhatsappBusy}
+              >
+                {isWhatsappBusy ? 'Preparando WhatsApp desde SICAR...' : 'Actualizar total por WhatsApp'}
+              </button>
+            </section>
+          )}
+
+          {(pedido.timestampPreparacion || pedido.timestampPreparado || pedido.timestampEnviado || pedido.timestampEntregado) && (
+            <ol className="lp-timeline" aria-label="Avance">
+              {pedido.timestampPreparacion && <li><strong>Prep</strong><span>{pedido.timestampPreparacion}</span></li>}
+              {pedido.timestampPreparado && <li><strong>Listo</strong><span>{pedido.timestampPreparado}</span></li>}
+              {pedido.timestampEnviado && <li><strong>Envío</strong><span>{pedido.timestampEnviado}</span></li>}
+              {pedido.timestampEntregado && (
+                <li><strong>{pickupOrder ? 'Recogido' : 'Entregado'}</strong><span>{pedido.timestampEntregado}</span></li>
+              )}
+            </ol>
+          )}
+        </div>
+
+        <footer className="lp-detail__foot">
+          {orderScope === 'route' && status === 'Preparado' && renderRouteCheckbox(pedido)}
+          {waitingText && !(status === 'Preparado') && <span className="lp-next">{waitingText}</span>}
+          {(canCancelOrder || status === 'Enviado') && (
+            <details className="lp-more">
+              <summary className="lp-btn">Más acciones</summary>
+              <div className="lp-more__menu">
+                {status === 'Enviado' && (
+                  <button type="button" className="lp-btn lp-btn--danger-text" onClick={() => handleCancelarEnvio(pedido.firebaseKey)}>
+                    Cancelar Envío - Volver a Preparado
+                  </button>
+                )}
+                {canCancelOrder && (
+                  <button type="button" className="lp-btn lp-btn--danger" onClick={() => handleCancelarPedido(pedido)}>
+                    Anular Pedido
+                  </button>
+                )}
+              </div>
+            </details>
+          )}
+          {status === 'Enviado' && (
+            <button type="button" className="lp-btn lp-btn--secondary" onClick={() => openDriverModal(pedido)}>
+              Cambiar Repartidor
+            </button>
+          )}
+          {status === 'Preparado' && pickupOrder && (
+            <button type="button" className="lp-btn lp-btn--primary lp-btn--lg" onClick={() => handleMarcarRecogido(pedido)}>
+              Marcar como Recogido
+            </button>
+          )}
+          {status === 'Preparado' && !pickupOrder && (
+            <button type="button" className="lp-btn lp-btn--primary lp-btn--lg" onClick={() => openDriverModal(pedido)}>
+              Enviar Pedido
+            </button>
+          )}
+        </footer>
+      </section>
+    );
   };
 
   return (
@@ -900,1024 +1363,117 @@ export default function ListaPedidos({ pedidos = [] }) {
         </div>
       )}
 
-      {/* Header */}
-      <div className="admin-orders-header" style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: '24px',
-        flexWrap: 'wrap',
-        gap: '16px',
-        animation: 'slideIn 0.5s ease-out'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{
-            width: '48px',
-            height: '48px',
-            borderRadius: '16px',
-            background: LIST_THEME.primaryGradient,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: `0 10px 25px -5px ${LIST_THEME.shadowStrong}`,
-            color: 'white'
-          }}>
-            {Icons.truck}
-          </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: '28px', fontWeight: 800, letterSpacing: '-0.5px' }}>
-              Lista de Pedidos
-            </h1>
-            <p style={{ margin: 0, opacity: 0.6, fontSize: '14px', fontWeight: 500 }}>
-              {new Date().toLocaleDateString('es-ES', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-            </p>
-          </div>
-        </div>
-
-        {/* El tipo de servicio se elige antes del estado para evitar mezclar pedidos. */}
-        <div style={{
-          display: 'flex',
-          gap: '8px',
-          background: 'rgba(255,255,255,0.05)',
-          padding: '6px',
-          borderRadius: '16px',
-          border: '1px solid rgba(255,255,255,0.1)'
-        }} role="group" aria-label="Tipo de servicio">
-          {[
-            { key: 'delivery', label: 'Delivery', count: orderGroups.delivery.length },
-            { key: 'route', label: 'Ruta San Martin', count: orderGroups.route.length }
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              disabled={bulkSendingRoute}
-              onClick={() => {
-                setOrderScope(tab.key);
-                setFiltro('por_enviar');
-                setSelectedRouteOrderKeys(new Set());
-                setBulkRouteError('');
-              }}
-              aria-pressed={orderScope === tab.key}
-              className="btn-hover"
-              style={{
-                padding: '12px 20px',
-                borderRadius: '12px',
-                border: 'none',
-                background: orderScope === tab.key ? '#0044c5' : 'transparent',
-                color: orderScope === tab.key ? 'white' : '#64748b',
-                fontWeight: 700,
-                fontSize: '14px',
-                cursor: bulkSendingRoute ? 'wait' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                transition: 'all 0.3s ease'
-              }}
-            >
-              {tab.label}
-              <span style={{
-                background: orderScope === tab.key ? 'rgba(255,255,255,0.2)' : '#e8eef5',
-                padding: '2px 8px',
-                borderRadius: '10px',
-                fontSize: '12px',
-                minWidth: '20px',
-                textAlign: 'center'
-              }}>
-                {tab.count}
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="admin-orders-status-tabs" role="group" aria-label="Estado de pedidos" style={{
-        display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 10, marginBottom: 12
-      }}>
-        {[
-          { key: 'por_enviar', label: 'Por enviar', count: porEnviarCount },
-          { key: 'enviados', label: 'Enviados', count: enviadosCount },
-          { key: 'entregados', label: 'Entregados', count: entregadosCount },
-          { key: 'cancelados', label: 'Cancelados', count: canceladosCount },
-          { key: 'todos', label: 'Todos', count: scopedPedidos.length }
-        ].map((tab) => (
-          <button key={tab.key} type="button" aria-pressed={filtro === tab.key} disabled={bulkSendingRoute}
-            onClick={() => {
-              setFiltro(tab.key);
-              setSelectedRouteOrderKeys(new Set());
-            }}
-            style={{
-              flex: '0 0 auto', minHeight: 44, padding: '9px 14px', borderRadius: 10,
-              border: filtro === tab.key ? '1px solid #0044c5' : '1px solid #d4deea',
-              background: filtro === tab.key ? '#eaf2ff' : '#fff',
-              color: filtro === tab.key ? '#0044c5' : '#475569', fontWeight: 700,
-              cursor: bulkSendingRoute ? 'wait' : 'pointer'
-            }}>
-            {tab.label} <span style={{ marginLeft: 4 }}>{tab.count}</span>
-          </button>
-        ))}
-      </div>
-
-      {orderScope === 'route' && (filtro === 'por_enviar' || filtro === 'todos') && (
-        <section style={{
-          display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
-          gap: 12, padding: '16px 18px', marginBottom: 20, borderRadius: 16,
-          background: '#eaf2ff', border: '1px solid #bfd4f6', color: '#082e65'
-        }} aria-label="Envio de pedidos Ruta San Martin">
-          <div>
-            <strong style={{ display: 'block', fontSize: 17 }}>Salida Ruta San Martin</strong>
-            <span style={{ fontSize: 14 }}>
-              {selectedRouteOrders.length} seleccionados de {sendableRouteOrders.length} preparados. Los no seleccionados seguiran pendientes.
-            </span>
-            {!routeDriver && <div style={{ color: '#b91c1c', fontWeight: 700 }}>El repartidor Ruta San Martin no esta activo.</div>}
-            {bulkRouteError && <div role="alert" style={{ color: '#b91c1c', fontWeight: 700 }}>{bulkRouteError}</div>}
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" onClick={() => setSelectedRouteOrderKeys(new Set(sendableRouteOrders.map((order) => order.firebaseKey)))}
-              disabled={bulkSendingRoute || sendableRouteOrders.length === 0}
-              style={{ minHeight: 44, padding: '10px 14px', borderRadius: 10, border: '1px solid #a8c2e6', background: '#fff', color: '#0044c5', fontWeight: 800, cursor: 'pointer' }}>
-              Seleccionar todos los listos
-            </button>
-            <button type="button" onClick={() => setSelectedRouteOrderKeys(new Set())}
-              disabled={bulkSendingRoute || selectedRouteOrders.length === 0}
-              style={{ minHeight: 44, padding: '10px 14px', borderRadius: 10, border: '1px solid #a8c2e6', background: '#fff', color: '#0044c5', fontWeight: 800, cursor: 'pointer' }}>
-              Limpiar
-            </button>
-            <button type="button" onClick={sendSelectedRouteOrders}
-              disabled={bulkSendingRoute || selectedRouteOrders.length === 0 || !routeDriver}
-              style={{ minHeight: 44, padding: '10px 16px', borderRadius: 10, border: 0, background: '#0044c5', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>
-              {bulkSendingRoute ? 'Enviando...' : `Enviar ${selectedRouteOrders.length} con Ruta`}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Stats Bar */}
-      <div className="admin-orders-stats" style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-        gap: '16px',
-        marginBottom: '24px',
-        animation: 'slideIn 0.5s ease-out 0.1s both'
-      }}>
-        {[
-          { label: 'Nuevos', value: stats.pendientes, color: '#3b82f6', icon: Icons.clock },
-          { label: 'En Prep', value: stats.preparando, color: '#f59e0b', icon: Icons.fire },
-          { label: 'Listos', value: stats.preparados, color: '#10b981', icon: Icons.check },
-          { label: 'Enviados', value: stats.enviados, color: '#6366f1', icon: Icons.truck },
-          { label: 'Entregados', value: stats.entregados, color: '#16a34a', icon: Icons.check },
-          { label: 'Cancelados', value: stats.cancelados, color: '#ef4444', icon: Icons.cancel }
-        ].map((stat, idx) => (
-          <div
-            key={stat.label}
-            style={{
-              background: 'rgba(255,255,255,0.05)',
-              borderRadius: '16px',
-              padding: '20px',
-              border: '1px solid rgba(255,255,255,0.1)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '16px',
-              animation: `slideIn 0.5s ease-out ${0.1 + idx * 0.05}s both`
-            }}
-          >
-            <div style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '12px',
-              background: `${stat.color}20`,
-              color: stat.color,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              {stat.icon}
-            </div>
-            <div>
-              <div style={{ fontSize: '32px', fontWeight: 800, color: stat.color, lineHeight: 1 }}>
-                {stat.value}
-              </div>
-              <div style={{ fontSize: '13px', opacity: 0.6, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                {stat.label}
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Orders Grid */}
-      {pedidosOrdenados.length === 0 ? (
-        <div className="admin-operation-empty" style={{
-          textAlign: 'center',
-          padding: '60px 20px',
-          opacity: 0.5,
-          animation: 'slideIn 0.5s ease-out'
-        }}>
-          <h3 style={{ fontSize: '24px', margin: 0 }}>No hay pedidos en este filtro</h3>
-          <p>Los pedidos de {orderScope === 'route' ? 'Ruta San Martin' : 'Delivery'} aparecerán aquí automáticamente.</p>
-        </div>
-      ) : (
-        <div className="admin-orders-grid" style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(500px, 1fr))',
-          gap: '24px'
-        }}>
-          {pedidosOrdenados.map((pedido, index) => {
-            const status = pedido.estado || 'Pendiente';
-            const config = getListStatusConfig(pedido);
-            const isAnimating = animatingCards.has(pedido.firebaseKey);
-            const metodoPagoColor = getMetodoPagoColor(pedido.metodoPago);
-            const pickupOrder = isPickupOrder(pedido);
-            const cancellationSource = status === 'Cancelado' ? getCancellationSource(pedido) : null;
-            const storeProductItems = getStoreProductItems(pedido);
-            const isStructuredStoreOrder = pedido.canal === 'tienda_virtual' &&
-              (getStoreDisplayItems(pedido).length > 0 || getStoreRewardItems(pedido).length > 0);
-            const canEditOrder = orderScope === 'delivery' && isPorEnviar(pedido);
-            const storeSyncEntry = storeSyncState[pedido.firebaseKey] || {};
-            
-            return (
-              <div
-                key={pedido.firebaseKey}
-                className={`admin-order-card card-enter card-transition ${isAnimating ? 'card-transition' : ''}`}
-                style={{
-                  background: config.bg,
-                  borderRadius: '28px',
-                  border: `4px solid ${config.border}`,
-                  overflow: 'hidden',
-                  position: 'relative',
-                  boxShadow: config.shadow,
-                  transform: isAnimating ? 'scale(0.98)' : 'scale(1)',
-                  opacity: isAnimating ? 0.8 : 1,
-                  animationDelay: `${index * 0.05}s`
+      <div className="lp-root">
+        <div className="lp-toolbar" role="toolbar" aria-label="Filtros de pedidos">
+          {/* El tipo de servicio se elige antes del estado para evitar mezclar pedidos. */}
+          <div className="lp-service" role="group" aria-label="Tipo de servicio">
+            {[
+              { key: 'delivery', label: 'Delivery', count: orderGroups.delivery.length },
+              { key: 'route', label: 'Ruta San Martin', count: orderGroups.route.length }
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                disabled={bulkSendingRoute}
+                onClick={() => {
+                  setOrderScope(tab.key);
+                  setFiltro('por_enviar');
+                  setSelectedRouteOrderKeys(new Set());
+                  setBulkRouteError('');
+                  resetOrderSelection();
                 }}
+                aria-pressed={orderScope === tab.key}
               >
-                {config.pulse && (
-                  <div
-                    className="pulse-bg"
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      background: config.color,
-                      opacity: 0.15,
-                      pointerEvents: 'none'
-                    }}
-                  />
-                )}
+                {tab.label}
+                <small>{tab.count}</small>
+              </button>
+            ))}
+          </div>
 
-                <div style={{ padding: '0', position: 'relative' }}>
-                  
-                  {/* Header */}
-                  <div style={{
-                    background: 'rgba(255,255,255,0.95)',
-                    padding: '24px 28px',
-                    borderBottom: `3px solid ${config.border}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '20px',
-                    flexWrap: 'wrap'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                      <div 
-                        className={config.pulse ? 'shake-icon' : ''}
-                        style={{
-                          width: '56px',
-                          height: '56px',
-                          borderRadius: '16px',
-                          background: config.color,
-                          color: 'white',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          boxShadow: `0 8px 20px ${config.color}50`,
-                          fontSize: '28px',
-                          fontWeight: 900
-                        }}
-                      >
-                        #{formatOrderNumber(pedido)}
-                      </div>
-                      <div>
-                        <div style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '8px 16px',
-                          borderRadius: '20px',
-                          background: config.color,
-                          color: 'white',
-                          fontSize: '13px',
-                          fontWeight: 800,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.5px',
-                          marginBottom: '6px'
-                        }}>
-                          {config.icon}
-                          {config.label}
-                        </div>
-                        <div style={{ 
-                          fontSize: '15px', 
-                          color: '#475569', 
-                          fontWeight: 700,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px'
-                        }}>
-                          <span style={{ fontSize: '18px' }}>⏱️</span>
-                          {getTimeElapsed(pedido.timestamp)} {status === 'Cancelado'
-                            ? 'cancelado'
-                            : status === 'Entregado'
-                              ? (pickupOrder ? 'recogido' : 'entregado')
-                              : status === 'Enviado'
-                                ? 'enviado'
-                                : 'en cola'}
-                        </div>
-                      </div>
-                    </div>
+          <div className="lp-status-filters admin-orders-status-tabs" role="group" aria-label="Estado de pedidos">
+            {[
+              { key: 'por_enviar', label: 'Por enviar', count: porEnviarCount },
+              { key: 'enviados', label: 'Enviados', count: enviadosCount },
+              { key: 'entregados', label: 'Entregados', count: entregadosCount },
+              { key: 'cancelados', label: 'Cancelados', count: canceladosCount },
+              { key: 'todos', label: 'Todos', count: scopedPedidos.length }
+            ].map((tab) => (
+              <button key={tab.key} type="button" aria-pressed={filtro === tab.key} disabled={bulkSendingRoute}
+                onClick={() => {
+                  setFiltro(tab.key);
+                  setSelectedRouteOrderKeys(new Set());
+                  resetOrderSelection();
+                }}>
+                {tab.label} <b>{tab.count}</b>
+              </button>
+            ))}
+          </div>
 
-                    {orderScope === 'route' && status === 'Preparado' && (
-                      <label style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 10, minHeight: 44,
-                        padding: '8px 12px', borderRadius: 10, background: '#eaf2ff',
-                        color: '#0044c5', fontWeight: 800, cursor: 'pointer'
-                      }}>
-                        <input
-                          type="checkbox"
-                          checked={selectedRouteOrderKeys.has(pedido.firebaseKey)}
-                          onChange={() => toggleRouteOrder(pedido.firebaseKey)}
-                          disabled={bulkSendingRoute}
-                          aria-label={`Seleccionar pedido ${formatOrderNumber(pedido)} para Ruta San Martin`}
-                          style={{ width: 22, height: 22, accentColor: '#0044c5' }}
-                        />
-                        Incluir en salida
-                      </label>
-                    )}
-
-                    {pedido.repartidor && (
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '12px',
-                        padding: '14px 20px',
-                        background: 'white',
-                        borderRadius: '16px',
-                        border: `2px solid ${config.color}30`,
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.05)'
-                      }}>
-                        <div style={{
-                          width: '44px',
-                          height: '44px',
-                          borderRadius: '50%',
-                          background: `linear-gradient(135deg, ${config.color}20, ${config.color}40)`,
-                          color: config.color,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: '20px'
-                        }}>
-                          🛵
-                        </div>
-                        <div>
-                          <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
-                            Repartidor
-                          </div>
-                          <div style={{ fontSize: '18px', fontWeight: 800, color: '#1e293b' }}>
-                            {pedido.repartidor}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {isPoketPaymentConfirmed(pedido) && (
-                    <div style={{ padding: '18px 28px 0' }}>
-                      <PoketPaymentBadge order={pedido} />
-                    </div>
-                  )}
-
-                  {/* Contenido */}
-                  <div className="store-order-card-body" style={{ padding: '28px' }}>
-                    {/* Info Cliente + Método de Pago */}
-                    <div style={{ 
-                      marginBottom: '24px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '16px',
-                      flexWrap: 'wrap'
-                    }}>
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        padding: '12px 18px',
-                        background: 'rgba(255,255,255,0.8)',
-                        borderRadius: '12px',
-                        fontSize: '17px',
-                        fontWeight: 800,
-                        color: '#1e293b'
-                      }}>
-                        <span style={{ fontSize: '20px' }}>👤</span>
-                        {pedido.cliente}
-                      </div>
-                      
-                      {/* 🔥 MÉTODO DE PAGO AGREGADO */}
-                      {pedido.canal === 'tienda_virtual' && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: 'rgba(249, 115, 22, 0.14)',
-                          borderRadius: '10px',
-                          border: '1px solid rgba(249, 115, 22, 0.28)',
-                          color: '#f97316',
-                          fontSize: '14px',
-                          fontWeight: 800
-                        }}>
-                          {getOrderTraceChannelLabel(pedido)}
-                        </div>
-                      )}
-                      {cancellationSource && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: cancellationSource.key === 'cliente'
-                            ? 'rgba(239, 68, 68, 0.14)'
-                            : 'rgba(185, 28, 28, 0.12)',
-                          borderRadius: '10px',
-                          border: '1px solid rgba(239, 68, 68, 0.3)',
-                          color: '#b91c1c',
-                          fontSize: '14px',
-                          fontWeight: 900
-                        }}>
-                          {cancellationSource.label}
-                        </div>
-                      )}
-                      {pedido.canal === 'tienda_virtual' && pedido.storeBranchName && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: 'rgba(12, 77, 136, 0.12)',
-                          borderRadius: '10px',
-                          border: '1px solid rgba(12, 77, 136, 0.22)',
-                          color: '#0c4d88',
-                          fontSize: '14px',
-                          fontWeight: 900
-                        }}>
-                          SUCURSAL: {pedido.storeBranchShortName || pedido.storeBranchCity || pedido.storeBranchName}
-                        </div>
-                      )}
-                      {isRouteSanMartinOrder(pedido) && (
-                        <div style={{ padding: '10px 16px', background: '#e8f1ff', borderRadius: 10, color: '#0044c5', fontWeight: 900 }}>
-                          RUTA SAN MARTIN · Entrega {pedido.scheduledDeliveryDate} · {pedido.scheduledWindowLabel || 'Franja pendiente'}
-                        </div>
-                      )}
-                      {pickupOrder && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: 'rgba(34, 197, 94, 0.14)',
-                          borderRadius: '10px',
-                          border: '1px solid rgba(34, 197, 94, 0.24)',
-                          color: '#16a34a',
-                          fontSize: '14px',
-                          fontWeight: 800
-                        }}>
-                          PEDIDO PICKUP
-                        </div>
-                      )}
-                      {pedido.deliveryManualWithoutPin && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: 'rgba(245, 158, 11, 0.14)',
-                          borderRadius: '10px',
-                          border: '1px solid rgba(245, 158, 11, 0.32)',
-                          color: '#b45309',
-                          fontSize: '14px',
-                          fontWeight: 900
-                        }}>
-                          ENTREGA MANUAL SIN PIN - TARIFA PENDIENTE
-                        </div>
-                      )}
-                      {pedido.canal === 'tienda_virtual' && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: 'rgba(79, 70, 229, 0.12)',
-                          borderRadius: '10px',
-                          border: '1px solid rgba(79, 70, 229, 0.22)',
-                          color: '#4f46e5',
-                          fontSize: '14px',
-                          fontWeight: 800
-                        }}>
-                          {pedido?.sicarQuote?.cotId
-                            ? `Cotizacion SICAR #${pedido.sicarQuote.cotId}`
-                            : pedido?.sicarQuote?.status === 'pending'
-                              ? 'Cotizacion SICAR en cola'
-                              : 'Pendiente cotizacion SICAR'}
-                        </div>
-                      )}
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '10px 16px',
-                        background: `${metodoPagoColor}15`,
-                        borderRadius: '10px',
-                        border: `2px solid ${metodoPagoColor}30`,
-                        color: metodoPagoColor,
-                        fontSize: '14px',
-                        fontWeight: 800,
-                        fontFamily: 'monospace'
-                      }}>
-                        <span style={{ fontSize: '16px' }}>{Icons.creditCard}</span>
-                        {pedido.metodoPago || 'Efectivo'}
-                      </div>
-
-                      <div style={{
-                        padding: '10px 16px',
-                        background: 'rgba(255,255,255,0.6)',
-                        borderRadius: '10px',
-                        fontSize: '14px',
-                        fontWeight: 700,
-                        color: '#64748b',
-                        fontFamily: 'monospace'
-                      }}>
-                        {pedido.clienteCodigo || 'Sin código'}
-                      </div>
-                      {pedido.telefono && (
-                        <a
-                          href={`tel:${String(pedido.telefono).replace(/[^\d+]/g, '')}`}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            padding: '10px 16px',
-                            background: 'rgba(16, 185, 129, 0.12)',
-                            borderRadius: '10px',
-                            fontSize: '14px',
-                            fontWeight: 700,
-                            color: '#15803d',
-                            textDecoration: 'none'
-                          }}>
-                          Llamar {pedido.telefono}
-                        </a>
-                      )}
-                      {pedido.telefono && buildCustomerWhatsappPhone(pedido.telefono) && (
-                        <a
-                          href={`https://wa.me/${buildCustomerWhatsappPhone(pedido.telefono)}?text=${encodeURIComponent(
-                            `Hola ${pedido.cliente || ''}, te contactamos de Carnes San Martin sobre tu pedido #${formatOrderNumber(pedido)}.`
-                          )}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            padding: '10px 16px',
-                            background: 'rgba(34, 197, 94, 0.14)',
-                            borderRadius: '10px',
-                            border: '1px solid rgba(34, 197, 94, 0.26)',
-                            fontSize: '14px',
-                            fontWeight: 800,
-                            color: '#15803d',
-                            textDecoration: 'none'
-                          }}
-                        >
-                          WhatsApp
-                        </a>
-                      )}
-                      {pedido.total && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: 'rgba(245, 158, 11, 0.12)',
-                          borderRadius: '10px',
-                          fontSize: '14px',
-                          fontWeight: 700,
-                          color: '#fbbf24'
-                        }}>
-                          TOTAL C${Number(pedido.total).toFixed(2)}
-                        </div>
-                      )}
-                      {pedido.direccion && pedido.direccion !== '-' && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '10px 16px',
-                          background: 'rgba(59, 130, 246, 0.1)',
-                          borderRadius: '10px',
-                          fontSize: '14px',
-                          fontWeight: 600,
-                          color: '#3b82f6'
-                        }}>
-                          {Icons.mapPin}
-                          {pedido.direccion}
-                        </div>
-                      )}
-                      {hasLocation(pedido.ubicacion) && (
-                        <a
-                          href={buildGoogleMapsPlaceUrl(pedido.ubicacion)}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            padding: '10px 16px',
-                            background: 'rgba(99, 102, 241, 0.14)',
-                            borderRadius: '10px',
-                            fontSize: '14px',
-                            fontWeight: 800,
-                            color: '#4f46e5',
-                            textDecoration: 'none'
-                          }}
-                        >
-                          Abrir mapa
-                        </a>
-                      )}
-                    </div>
-
-                    {pedido.cocinero && (
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '12px',
-                        marginBottom: '20px',
-                        padding: '14px 18px',
-                        background: 'rgba(245, 158, 11, 0.1)',
-                        borderRadius: '14px',
-                        border: '2px solid rgba(245, 158, 11, 0.2)'
-                      }}>
-                        <span style={{ fontSize: '24px' }}>👨‍🍳</span>
-                        <div>
-                          <div style={{ fontSize: '11px', color: '#d97706', fontWeight: 700, textTransform: 'uppercase' }}>
-                            Preparado por
-                          </div>
-                          <div style={{ fontSize: '18px', fontWeight: 800, color: '#92400e' }}>
-                            {getOrderPreparerName(pedido)}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="store-order-detail-panel" style={{
-                      background: 'white',
-                      borderRadius: '20px',
-                      padding: '28px',
-                      marginBottom: '24px',
-                      boxShadow: '0 4px 20px rgba(0,0,0,0.08)',
-                      border: `3px solid ${config.border}60`
-                    }}>
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        marginBottom: '16px',
-                        fontSize: '12px',
-                        fontWeight: 800,
-                        textTransform: 'uppercase',
-                        letterSpacing: '1px',
-                        color: config.color
-                      }}>
-                        <span style={{ fontSize: '16px' }}>📝</span>
-                        Detalle del Pedido
-                      </div>
-                      
-                      {isStructuredStoreOrder ? (
-                        <>
-                          <StoreOrderDetails
-                            pedido={pedido}
-                            editable={canEditOrder && storeProductItems.length > 0}
-                            busy={storeSyncEntry.busy}
-                            getDraftValue={getStoreDraftValue}
-                            onDraftChange={handleStoreDraftChange}
-                          />
-                          {canEditOrder && storeProductItems.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleApplyStoreActualQuantities(pedido)}
-                              disabled={storeSyncEntry.busy}
-                              className="btn-hover"
-                              style={{
-                                width: '100%', minHeight: '48px', marginTop: '16px', padding: '12px 16px',
-                                borderRadius: '12px', border: 'none', background: '#0044c5', color: '#fff',
-                                fontWeight: 800, fontSize: '15px', cursor: storeSyncEntry.busy ? 'wait' : 'pointer',
-                                opacity: storeSyncEntry.busy ? 0.7 : 1,
-                              }}
-                            >
-                              {storeSyncEntry.busy ? 'Sincronizando cotización...' : 'Guardar cantidades y sincronizar SICAR'}
-                            </button>
-                          )}
-                          {storeSyncEntry.error && <p role="alert" style={{ color: '#b91c1c', fontWeight: 700 }}>{storeSyncEntry.error}</p>}
-                          {storeSyncEntry.success && <p role="status" style={{ color: '#047857', fontWeight: 700 }}>{storeSyncEntry.success}</p>}
-                        </>
-                      ) : editingId === pedido.firebaseKey && canEditOrder ? (
-                        <div>
-                          <textarea
-                            value={editText}
-                            onChange={(event) => setEditText(event.target.value)}
-                            aria-label="Editar detalle del pedido"
-                            style={{
-                              boxSizing: 'border-box', width: '100%', minHeight: '160px', resize: 'vertical',
-                              border: '2px solid #a6bee2', borderRadius: '12px', padding: '14px',
-                              color: '#0f172a', background: '#fff', fontSize: '16px', lineHeight: 1.5,
-                            }}
-                          />
-                          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '12px' }}>
-                            <button type="button" onClick={() => {
-                              updateCampo(pedido.firebaseKey, 'pedido', editText);
-                              setEditingId(null);
-                            }} style={{ minHeight: '44px', flex: '1 1 140px', border: 0, borderRadius: '10px', background: '#0044c5', color: '#fff', fontWeight: 800 }}>
-                              Guardar cambios
-                            </button>
-                            <button type="button" onClick={() => setEditingId(null)} style={{ minHeight: '44px', flex: '1 1 100px', border: '1px solid #cbd5e1', borderRadius: '10px', background: '#fff', color: '#334155', fontWeight: 700 }}>
-                              Cancelar
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div>
-                          <pre style={{
-                            margin: 0,
-                            fontFamily: "'Segoe UI', system-ui, sans-serif",
-                            fontSize: '17px',
-                            lineHeight: 1.55,
-                            color: status === 'Cancelado' ? '#64748b' : '#0f172a',
-                            fontWeight: 700,
-                            whiteSpace: 'pre-wrap',
-                            overflowWrap: 'anywhere',
-                          }}>
-                            {getPedidoDetalle(pedido) || 'Sin detalle'}
-                          </pre>
-                          {canEditOrder && pedido.canal !== 'tienda_virtual' && (
-                            <button type="button" onClick={() => {
-                              setEditingId(pedido.firebaseKey);
-                              setEditText(String(pedido.pedido || '').trim());
-                            }} style={{ minHeight: '44px', marginTop: '14px', padding: '10px 16px', border: '1px solid #a6bee2', borderRadius: '10px', background: '#f2f7ff', color: '#0044c5', fontWeight: 800, cursor: 'pointer' }}>
-                              Editar pedido
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {pedido.canal === 'tienda_virtual' && status !== 'Cancelado' && (
-                      <div style={{
-                        marginBottom: '24px',
-                        display: 'grid',
-                        gap: '12px'
-                      }}>
-                        <div style={{
-                          padding: '14px 16px',
-                          borderRadius: '14px',
-                          border: '1px solid rgba(37, 99, 235, 0.18)',
-                          background: 'rgba(37, 99, 235, 0.08)',
-                          color: '#1e3a8a',
-                          fontWeight: 700,
-                          fontSize: '13px',
-                          lineHeight: 1.5
-                        }}>
-                          La app se actualiza automaticamente cuando guardas cambios en la cotizacion de SICAR.
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleActualizarTotalWhatsapp(pedido)}
-                          className="btn-hover"
-                          disabled={isQuoteActionBusy(pedido.firebaseKey, 'whatsapp')}
-                          style={{
-                            padding: '16px 18px',
-                            borderRadius: '14px',
-                            border: '2px solid rgba(22, 163, 74, 0.22)',
-                            background: 'rgba(22, 163, 74, 0.1)',
-                            color: '#15803d',
-                            fontWeight: 800,
-                            fontSize: '14px',
-                            cursor: isQuoteActionBusy(pedido.firebaseKey, 'whatsapp') ? 'wait' : 'pointer',
-                            opacity: isQuoteActionBusy(pedido.firebaseKey, 'whatsapp') ? 0.7 : 1
-                          }}
-                        >
-                          {isQuoteActionBusy(pedido.firebaseKey, 'whatsapp')
-                            ? 'Preparando WhatsApp desde SICAR...'
-                            : 'Actualizar total por WhatsApp'}
-                        </button>
-                      </div>
-                    )}
-
-                    {status === 'Preparado' && pickupOrder && (
-                      <div style={{ marginBottom: '20px' }}>
-                        <button
-                          onClick={() => handleMarcarRecogido(pedido)}
-                          className="btn-hover"
-                          style={{
-                            width: '100%',
-                            padding: '18px 24px',
-                            borderRadius: '14px',
-                            border: '2px dashed #16a34a',
-                            background: 'rgba(22, 163, 74, 0.1)',
-                            color: '#15803d',
-                            fontWeight: 800,
-                            fontSize: '16px',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '12px'
-                          }}
-                        >
-                          <span style={{ fontSize: '24px' }}>OK</span>
-                          Marcar como Recogido
-                        </button>
-                      </div>
-                    )}
-
-                    {status === 'Preparado' && !pickupOrder && (
-                      <div style={{ marginBottom: '20px' }}>
-                        <button
-                          onClick={() => {
-                            setModalRepartidor(pedido.firebaseKey);
-                            setRepartidorSeleccionado(null);
-                          }}
-                          className="btn-hover"
-                          style={{
-                            width: '100%',
-                            padding: '18px 24px',
-                            borderRadius: '14px',
-                            border: '2px dashed #6366f1',
-                            background: 'rgba(99, 102, 241, 0.1)',
-                            color: '#4f46e5',
-                            fontWeight: 800,
-                            fontSize: '16px',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '12px'
-                          }}
-                        >
-                          <span style={{ fontSize: '24px' }}>🛵</span>
-                          Enviar Pedido
-                        </button>
-                      </div>
-                    )}
-
-                    {status !== 'Entregado' && status !== 'Cancelado' && (
-                      <div style={{ marginBottom: status === 'Enviado' ? '20px' : '24px' }}>
-                        <button
-                          onClick={() => handleCancelarPedido(pedido)}
-                          className="btn-hover"
-                          style={{
-                            width: '100%',
-                            padding: '14px 24px',
-                            borderRadius: '14px',
-                            border: '2px solid #fecaca',
-                            background: 'rgba(255, 255, 255, 0.72)',
-                            color: '#dc2626',
-                            fontWeight: 800,
-                            fontSize: '15px',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          Anular Pedido
-                        </button>
-                      </div>
-                    )}
-
-                    {status === 'Enviado' && (
-                      <div style={{ marginBottom: '20px' }}>
-                        <button
-                          onClick={() => {
-                            setModalRepartidor(pedido.firebaseKey);
-                            setRepartidorSeleccionado(null);
-                          }}
-                          className="btn-hover"
-                          style={{
-                            width: '100%',
-                            padding: '18px 24px',
-                            borderRadius: '14px',
-                            border: '2px solid #6366f1',
-                            background: 'white',
-                            color: '#4f46e5',
-                            fontWeight: 800,
-                            fontSize: '16px',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '12px'
-                          }}
-                        >
-                          <span style={{ fontSize: '24px' }}>🔄</span>
-                          Cambiar Repartidor
-                        </button>
-                        <button
-                          onClick={() => handleCancelarEnvio(pedido.firebaseKey)}
-                          className="btn-hover"
-                          style={{
-                            width: '100%',
-                            marginTop: '10px',
-                            padding: '14px 24px',
-                            borderRadius: '14px',
-                            border: '2px solid #fee2e2',
-                            background: 'transparent',
-                            color: '#ef4444',
-                            fontWeight: 700,
-                            fontSize: '14px',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          Cancelar Envío - Volver a Preparado
-                        </button>
-                      </div>
-                    )}
-
-                    <div style={{
-                      marginTop: '24px',
-                      paddingTop: '20px',
-                      borderTop: `2px dashed ${config.border}50`,
-                      display: 'flex',
-                      gap: '16px',
-                      fontSize: '13px',
-                      color: '#64748b',
-                      fontWeight: 600,
-                      flexWrap: 'wrap'
-                    }}>
-                      {pedido.timestampPreparacion && (
-                        <div style={{ 
-                          display: 'flex', 
-                          alignItems: 'center', 
-                          gap: '6px',
-                          padding: '8px 12px',
-                          background: 'rgba(245, 158, 11, 0.1)',
-                          borderRadius: '8px',
-                          color: '#d97706'
-                        }}>
-                          <span>🕐</span>
-                          <span>Prep: {pedido.timestampPreparacion}</span>
-                        </div>
-                      )}
-                      {pedido.timestampPreparado && (
-                        <div style={{ 
-                          display: 'flex', 
-                          alignItems: 'center', 
-                          gap: '6px',
-                          padding: '8px 12px',
-                          background: 'rgba(16, 185, 129, 0.1)',
-                          borderRadius: '8px',
-                          color: '#059669'
-                        }}>
-                          <span>✅</span>
-                          <span>Listo: {pedido.timestampPreparado}</span>
-                        </div>
-                      )}
-                      {pedido.timestampEnviado && (
-                        <div style={{ 
-                          display: 'flex', 
-                          alignItems: 'center', 
-                          gap: '6px',
-                          padding: '8px 12px',
-                          background: 'rgba(99, 102, 241, 0.1)',
-                          borderRadius: '8px',
-                          color: '#4f46e5'
-                        }}>
-                          <span>🚚</span>
-                          <span>Envío: {pedido.timestampEnviado}</span>
-                        </div>
-                      )}
-                      {pedido.timestampEntregado && (
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '8px 12px',
-                          background: 'rgba(22, 163, 74, 0.1)',
-                          borderRadius: '8px',
-                          color: '#16a34a'
-                        }}>
-                          <span>OK</span>
-                          <span>{pickupOrder ? 'Recogido' : 'Entregado'}: {pedido.timestampEntregado}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          <label className="lp-search">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Número, cliente o teléfono"
+              aria-label="Buscar pedido"
+            />
+          </label>
         </div>
-      )}
+
+        {orderScope === 'route' && (filtro === 'por_enviar' || filtro === 'todos') && (
+          <section className="lp-route-bar" aria-label="Envio de pedidos Ruta San Martin">
+            <div>
+              <strong>Salida Ruta San Martin</strong>
+              <span>
+                {selectedRouteOrders.length} seleccionados de {sendableRouteOrders.length} preparados. Los no seleccionados seguiran pendientes.
+              </span>
+              {!routeDriver && <div className="lp-route-bar__error">El repartidor Ruta San Martin no esta activo.</div>}
+              {bulkRouteError && <div role="alert" className="lp-route-bar__error">{bulkRouteError}</div>}
+            </div>
+            <div className="lp-route-bar__actions">
+              <button type="button" className="lp-btn" onClick={() => setSelectedRouteOrderKeys(new Set(sendableRouteOrders.map((order) => order.firebaseKey)))}
+                disabled={bulkSendingRoute || sendableRouteOrders.length === 0}>
+                Seleccionar todos los listos
+              </button>
+              <button type="button" className="lp-btn" onClick={() => setSelectedRouteOrderKeys(new Set())}
+                disabled={bulkSendingRoute || selectedRouteOrders.length === 0}>
+                Limpiar
+              </button>
+              <button type="button" className="lp-btn lp-btn--primary" onClick={sendSelectedRouteOrders}
+                disabled={bulkSendingRoute || selectedRouteOrders.length === 0 || !routeDriver}>
+                {bulkSendingRoute ? 'Enviando...' : `Enviar ${selectedRouteOrders.length} con Ruta`}
+              </button>
+            </div>
+          </section>
+        )}
+
+        <div className="lp-workspace" data-detail-open={isPhoneLayout && detailPedido ? 'true' : 'false'}>
+          <section className="lp-list" aria-label="Pedidos">
+            {pedidosEnLista.length === 0 ? (
+              <div className="lp-empty admin-operation-empty">
+                <h3>{normalizedSearch ? 'Ningún pedido coincide con la búsqueda' : 'No hay pedidos en este filtro'}</h3>
+                <p>
+                  {normalizedSearch
+                    ? 'Revisá el número, el nombre o el teléfono.'
+                    : `Los pedidos de ${orderScope === 'route' ? 'Ruta San Martin' : 'Delivery'} aparecerán aquí automáticamente.`}
+                </p>
+              </div>
+            ) : (
+              orderGroupsByStatus.map((group) => (
+                <div key={group.status} className="lp-group">
+                  <div className="lp-group__head" data-tone={STATUS_TONES[group.status] || 'done'}>
+                    <span>{getListStatusConfig({ estado: group.status }).label}</span>
+                    <span>{group.orders.length}</span>
+                  </div>
+                  {group.orders.map((pedido) => renderOrderRow(pedido))}
+                </div>
+              ))
+            )}
+          </section>
+          {renderOrderDetail(detailPedido)}
+        </div>
+      </div>
     </div>
   );
 }
