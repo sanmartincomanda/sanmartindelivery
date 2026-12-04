@@ -6,6 +6,8 @@ import { getFirebaseAdmin, jsonResponse, verifyFirebaseRequest } from './_shared
 //   that Storage rules trust (an email address can be registered by anyone).
 // - verify-pin: compares supervisor PINs that live only in Netlify
 //   environment variables, with a lockout after repeated failures.
+// - GET: says only whether each PIN is configured (never its value), so a
+//   release can be checked without signing in.
 
 const ALLOWED_ORIGINS = new Set([
   'https://admintv.sanmartinsr.com',
@@ -35,7 +37,7 @@ const cors = (event = {}) => {
   return {
     'Access-Control-Allow-Origin': ALLOWED_ORIGINS.has(origin) ? origin : 'https://admintv.sanmartinsr.com',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     Vary: 'Origin',
   };
 };
@@ -58,6 +60,11 @@ export const mergeStaffClaims = (currentClaims = {}, next = {}) => {
   }
   return merged;
 };
+
+export const getPinConfigurationStatus = (env = process.env) => ({
+  orderCancelPin: Boolean(String(env[PIN_PURPOSES['order-cancel'].env] || '').trim()),
+  couponsPin: Boolean(String(env[PIN_PURPOSES.coupons.env] || '').trim()),
+});
 
 const digest = (value) => crypto.createHash('sha256').update(String(value ?? '')).digest();
 
@@ -121,6 +128,7 @@ const verifyPin = async ({ database, uid, roleRecord, body, now = Date.now() }) 
 export const handler = async (event) => {
   const headers = cors(event);
   if (event.httpMethod === 'OPTIONS') return jsonResponse(204, {}, headers);
+  if (event.httpMethod === 'GET') return jsonResponse(200, getPinConfigurationStatus(), headers);
   if (event.httpMethod !== 'POST') return jsonResponse(405, { error: 'Metodo no permitido.' }, headers);
 
   try {
