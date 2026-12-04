@@ -23,6 +23,7 @@ import {
 import StoreOrderDetails from './StoreOrderDetails';
 import { getOrderTraceChannelLabel } from '../services/orderTraceability.js';
 import { getOrderPreparerName } from '../services/kitchenStaff';
+import { isWrongPinError, verifyStaffPin } from '../services/staffSecurity.js';
 
 const LIST_THEME = SAN_MARTIN_THEME;
 
@@ -129,8 +130,6 @@ const buildCustomerWhatsappPhone = (phone) => {
 
   return `505${cleanPhone.slice(-8)}`;
 };
-
-const ORDER_CANCELLATION_PIN = '1997';
 
 const getCancellationSource = (pedido = {}) => {
   const explicitSource = String(pedido.canceladoOrigen || '').trim().toLowerCase();
@@ -480,8 +479,14 @@ export default function ListaPedidos({ pedidos = [] }) {
 
     const cancellationPin = window.prompt('Ingresa el PIN para anular este pedido:');
     if (cancellationPin === null) return;
-    if (String(cancellationPin).trim() !== ORDER_CANCELLATION_PIN) {
-      alert('PIN incorrecto. El pedido no fue anulado.');
+    try {
+      await verifyStaffPin('order-cancel', cancellationPin);
+    } catch (error) {
+      alert(
+        isWrongPinError(error)
+          ? 'PIN incorrecto. El pedido no fue anulado.'
+          : `${error?.message || 'No se pudo validar el PIN.'} El pedido no fue anulado.`
+      );
       return;
     }
 

@@ -1,24 +1,30 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // The web and mobile apps no longer write to this project; the Admin SDK
+    // migration scripts are not affected by these rules.
     match /storeCatalog/{document=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
 
     match /storeCategories/{document=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
 
     match /storeCoupons/{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
 
     match /storePromotions/{document=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
 
     match /storeMeta/{document=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
 
     match /{document=**} {
