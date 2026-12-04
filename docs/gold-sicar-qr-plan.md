@@ -306,7 +306,7 @@ Ninguna se salta en silencio.
 - **Vuelve a automático:**
   - cuando se reclama el ticket elegido, después de los 4 segundos de "Puntos acreditados";
   - con "Volver a la factura nueva";
-  - o después de **3 minutos sin uso** (propuesta).
+  - o después de **3 minutos sin uso** (aprobado).
 - **Un ticket sin QR disponible** (Reclamado, Vencido, Ya sumó online o En revisión) muestra su mensaje en el centro en lugar del QR.
 - Nada de esto muestra datos personales.
 
@@ -568,7 +568,7 @@ Respuestas a las 16 decisiones de la sección 13. Todas las propuestas y confirm
 | 9 | **Vencimiento:** después de 3 meses sin acumular, se quitan 100 puntos por mes. | **Aprobado:** la inactividad se cuenta desde la última vez que el cliente ganó puntos, online o en tienda, y nunca desde antes de la fecha de activación, para que nadie pierda puntos el día del lanzamiento. El vencimiento se detiene en 0 y no genera saldo negativo. Solo afecta puntos disponibles, nunca los reservados para un premio. Se avisa una semana antes, por la app o por notificación, y cada descuento queda como movimiento "Vencimiento". Reemplaza a `pointsExpirationMonths`, que hoy no se aplica. |
 | 10 | **Piloto:** Granada, Caja 3, desde el 1 de enero. | El punto de inicio es la primera venta de la Caja 3 del 1 de enero de 2027. En diciembre, el conector corre en modo silencioso para compararlo con SICAR. |
 | 12 | La pantalla de caja es una **laptop**. | Navegador a pantalla completa, con una cuenta de pantalla limitada a esa caja. La pantalla tiene que mirar al cliente; si no, conviene un monitor externo. |
-| 12b | La pantalla de caja es **una app descargada** donde salen los QR, y se puede **elegir otro ticket** para presentarlo (4 de diciembre de 2026). | App web instalada ("Puntos Gold") en la laptop, en `admintv.sanmartinsr.com/caja`, con su ícono, su ventana, pantalla completa y actualización automática. Elegir un ticket de la lista (doble clic, Enter o Mostrar) lo pone en el centro de la pantalla; una factura nueva no lo reemplaza, solo avisa. **Propuesta:** vuelve sola a la factura nueva después de 3 minutos sin uso. Detalle en la sección 4. |
+| 12b | La pantalla de caja es **una app descargada** donde salen los QR, y se puede **elegir otro ticket** para presentarlo (4 de diciembre de 2026). | App web instalada ("Puntos Gold") en la laptop, en `admintv.sanmartinsr.com/caja`, con su ícono, su ventana, pantalla completa y actualización automática. Elegir un ticket de la lista (doble clic, Enter o Mostrar) lo pone en el centro de la pantalla; una factura nueva no lo reemplaza, solo avisa. **Aprobado** (con la vista previa, el mismo día): vuelve sola a la factura nueva después de 3 minutos sin uso. Detalle en la sección 4. |
 | 13 | Los pedidos online ya ganan puntos, y online y tienda son **los mismos puntos**. | Un solo saldo. La factura de un pedido online no muestra QR: muestra "Este pedido ya sumó sus puntos". **Aprobado.** |
 | 14 | Escanear **también desde la app**. | Hace falta una versión nueva de Android y iPhone con acceso a la cámara. Es una publicación aparte. |
 | 15 | Código de cliente: **texto y código de barras**. | Los dos en la membresía. |
