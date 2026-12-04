@@ -14,9 +14,19 @@ import {
 /*
  * Miembro Gold design preview with SIMULATED data. It imports no Firebase,
  * SICAR or service code. Navigation uses plain #hash names only.
+ * The preview bar scrolls with the page (not sticky), so it never covers the
+ * screens' own sticky headers, sheets or modals.
  */
 const SCREENS = [
-  { id: 'membresia', label: 'Membresía' },
+  {
+    id: 'membresia',
+    label: 'Membresía',
+    states: [
+      { id: 'membresia', label: 'Con puntos' },
+      { id: 'membresia-vencimiento', label: 'Aviso de vencimiento' },
+      { id: 'membresia-negativo', label: 'Saldo negativo' },
+    ],
+  },
   {
     id: 'escanear',
     label: 'Escanear',
@@ -32,6 +42,7 @@ const SCREENS = [
     label: 'Factura',
     states: [
       { id: 'factura', label: 'Sin sesión' },
+      { id: 'factura-iniciar-sesion', label: 'Iniciar sesión' },
       { id: 'factura-confirmar', label: 'Confirmar' },
       { id: 'factura-acreditados', label: 'Puntos acreditados' },
       { id: 'factura-ya-reclamada', label: 'Ya la sumaste' },
@@ -40,15 +51,27 @@ const SCREENS = [
       { id: 'factura-otro-cliente', label: 'Otro cliente' },
       { id: 'factura-revision', label: 'En revisión' },
       { id: 'factura-anulada', label: 'Anulada' },
+      { id: 'factura-devuelta', label: 'Devuelta' },
     ],
   },
-  { id: 'premios', label: 'Mis premios' },
+  {
+    id: 'premios',
+    label: 'Mis premios',
+    states: [
+      { id: 'premios', label: 'Con puntos' },
+      { id: 'premios-negativo', label: 'Saldo negativo' },
+    ],
+  },
   {
     id: 'movimientos',
     label: 'Mis movimientos',
     states: [
       { id: 'movimientos', label: 'Lista' },
-      { id: 'movimientos-detalle', label: 'Detalle de compra' },
+      { id: 'movimientos-detalle', label: 'Compra en tienda' },
+      { id: 'movimientos-devolucion', label: 'Ajuste por devolución' },
+      { id: 'movimientos-online', label: 'Pedido online' },
+      { id: 'movimientos-vencimiento', label: 'Vencimiento' },
+      { id: 'movimientos-anulacion', label: 'Anulación' },
     ],
   },
   { id: 'como-funciona', label: 'Cómo funciona' },
@@ -58,9 +81,12 @@ const SCREENS = [
     states: [
       { id: 'caja', label: 'Mostrando QR' },
       { id: 'caja-cola', label: 'Con cola' },
+      { id: 'caja-reabierto', label: 'QR reabierto (doble clic)' },
+      { id: 'caja-pedido-online', label: 'Pedido online' },
       { id: 'caja-acreditados', label: 'Puntos acreditados' },
       { id: 'caja-espera', label: 'En espera' },
       { id: 'caja-sin-conexion', label: 'Sin conexión' },
+      { id: 'caja-reconectada', label: 'Al reconectar' },
     ],
   },
   { id: 'admin', label: 'Delivery Manager' },
@@ -91,7 +117,7 @@ function PreviewBar({ current }) {
     document.documentElement.style.setProperty('--gp-bar', `${height}px`);
   }, [current]);
   return (
-    <div ref={barRef} style={{ position: 'sticky', top: 0, zIndex: 80, background: '#fff7d6', borderBottom: '1px solid #e6cf7a', font: '600 13px/1.3 system-ui, sans-serif', color: '#5c4700' }}>
+    <div ref={barRef} style={{ position: 'relative', zIndex: 1, background: '#fff7d6', borderBottom: '1px solid #e6cf7a', font: '600 13px/1.3 system-ui, sans-serif', color: '#5c4700' }}>
       <nav aria-label="Pantallas de la vista previa" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', overflowX: 'auto', whiteSpace: 'nowrap' }}>
         <span style={{ marginRight: 6 }}>Vista previa Miembro Gold · datos simulados</span>
         {SCREENS.map((item) => (
@@ -114,8 +140,29 @@ function PreviewBar({ current }) {
   );
 }
 
+const MOVEMENT_STATES = {
+  'movimientos-detalle': 'm1',
+  'movimientos-devolucion': 'm2',
+  'movimientos-online': 'm5',
+  'movimientos-vencimiento': 'm6',
+  'movimientos-anulacion': 'm8',
+};
+
+const CASHIER_STATES = {
+  caja: 'showing',
+  'caja-cola': 'queue',
+  'caja-reabierto': 'reopened',
+  'caja-pedido-online': 'online',
+  'caja-acreditados': 'claimed',
+  'caja-espera': 'waiting',
+  'caja-sin-conexion': 'offline',
+  'caja-reconectada': 'reconnected',
+};
+
 function renderScreen(id) {
   if (id === 'membresia') return <MembershipScreen />;
+  if (id === 'membresia-vencimiento') return <MembershipScreen variant="expiring" />;
+  if (id === 'membresia-negativo') return <MembershipScreen variant="negative" />;
   if (id === 'escanear') return <ScanScreen state="camera" />;
   if (id === 'escanear-leyendo') return <ScanScreen state="reading" />;
   if (id === 'escanear-denegada') return <ScanScreen state="denied" />;
@@ -125,14 +172,11 @@ function renderScreen(id) {
   if (id === 'factura-acreditados') return <ClaimScreen state="done" />;
   if (id.startsWith('factura-')) return <ClaimScreen state={id.replace('factura-', '')} />;
   if (id === 'premios') return <PrizesScreen />;
+  if (id === 'premios-negativo') return <PrizesScreen variant="negative" />;
   if (id === 'movimientos') return <MovementsScreen />;
-  if (id === 'movimientos-detalle') return <MovementsScreen openId="m1" />;
+  if (MOVEMENT_STATES[id]) return <MovementsScreen openId={MOVEMENT_STATES[id]} />;
   if (id === 'como-funciona') return <HowItWorksScreen />;
-  if (id === 'caja') return <CashierDisplay state="showing" />;
-  if (id === 'caja-cola') return <CashierDisplay state="queue" />;
-  if (id === 'caja-acreditados') return <CashierDisplay state="claimed" />;
-  if (id === 'caja-espera') return <CashierDisplay state="waiting" />;
-  if (id === 'caja-sin-conexion') return <CashierDisplay state="offline" />;
+  if (CASHIER_STATES[id]) return <CashierDisplay state={CASHIER_STATES[id]} />;
   return <AdminInvoices />;
 }
 

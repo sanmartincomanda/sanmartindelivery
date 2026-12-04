@@ -29,6 +29,7 @@
     "android:apk": "npm run android:sync && cd android && gradlew.bat assembleDebug",
     "preview": "vite preview",
     "test:first-order-rewards": "node scripts/testFirstOrderRewards.mjs",
+    "test:gold-code128": "node --test scripts/testCode128.mjs",
     "test:admin-reports": "node scripts/testAdminReports.mjs",
     "test:order-traceability": "node scripts/testOrderTraceability.mjs",
     "test:store-order-source": "node scripts/testStoreOrderSource.mjs",

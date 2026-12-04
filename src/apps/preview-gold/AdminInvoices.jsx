@@ -2,38 +2,56 @@ import React, { useState } from 'react';
 import ManagerShell from '../manager/ManagerShell.jsx';
 import { MANAGER_GROUPS } from '../manager/managerNavigation.js';
 import { Button, Disclosure, Field, RowMenu, SearchField, Select, Sheet, StatusBadge, formatCordobas } from '../shared/ui.jsx';
-import { ADMIN_DISPLAYS, ADMIN_INVOICES, ADMIN_METRICS, GOLD_SETTINGS } from './fixtures.js';
+import { ADMIN_DISPLAYS, ADMIN_INVOICES, ADMIN_METRICS, GOLD_SETTINGS, formulaLabel } from './fixtures.js';
 
 /*
  * Delivery Manager · Fidelización · Miembro Gold · Puntos por factura
  * (presentational, SIMULATED). Recovery actions are exceptional and admin-only.
  */
 const STATE_META = {
-  showing: { tone: 'sent', label: 'En pantalla' },
-  queued: { tone: 'new', label: 'En espera' },
+  showing: { tone: 'ready', label: 'En pantalla' },
+  available: { tone: 'on', label: 'Disponible' },
   claimed: { tone: 'done', label: 'Reclamada' },
+  online: { tone: 'sent', label: 'Ya sumó online' },
   review: { tone: 'warn', label: 'En revisión' },
   expired: { tone: 'off', label: 'Vencida' },
   voided: { tone: 'cancel', label: 'Anulada' },
-  missed: { tone: 'warn', label: 'No mostrada' },
 };
 
+// Customer written on the SICAR sale after a claim of a Público en general invoice.
+const SICAR_META = {
+  updated: { tone: 'on', label: 'Actualizado en SICAR' },
+  pending: { tone: 'warn', label: 'Pendiente' },
+  blocked: { tone: 'cancel', label: 'No permitido' },
+};
+
+const ORIGIN_LABEL = { store: 'En tienda', online: 'En línea' };
+
 const AUDIT = [
-  ['10:42:03', 'Detectada en SICAR', 'venta 48213, status 1, Caja 1'],
-  ['10:42:03', 'Calculada', 'C$1,240.00 elegibles, 124 pts, fórmula 2026-09'],
-  ['10:42:05', 'En pantalla', 'Granada · Caja 1'],
-  ['10:43:10', 'QR abierto', 'Vista previa, sin efecto'],
-  ['10:44:02', 'Reclamada', 'Cuenta TV-0001M-K3PX, movimiento earned_inv_granada_gr1_48213'],
+  ['10:12:03', 'Detectada en SICAR', 'venta 48231, Caja 3'],
+  ['10:12:03', 'Calculada', `C$742.00 elegibles, 74 pts, fórmula ${GOLD_SETTINGS.formulaVersion}`],
+  ['10:12:05', 'En pantalla', 'Granada · Caja 3'],
+  ['10:13:10', 'QR abierto', 'Vista previa, sin efecto'],
+  ['10:14:02', 'Reclamada', 'Cuenta TV-0412R-8QWE, movimiento earned_inv_granada_gr3_48231'],
+  ['10:14:04', 'Cliente cambiado en SICAR', 'Público en general → TV-0412R-8QWE. Se puede revertir.'],
 ];
+
+function SicarCell({ value }) {
+  const meta = SICAR_META[value];
+  if (!meta) return <span className="dm-note">—</span>;
+  return <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>;
+}
 
 export default function AdminInvoices() {
   const [query, setQuery] = useState('');
   const [state, setState] = useState('all');
+  const [origin, setOrigin] = useState('all');
   const [branch, setBranch] = useState('all');
   const [detail, setDetail] = useState(null);
 
   const rows = ADMIN_INVOICES.filter((item) => {
     if (state !== 'all' && item.state !== state) return false;
+    if (origin !== 'all' && item.origin !== origin) return false;
     if (branch !== 'all' && item.branch.toLowerCase() !== branch) return false;
     const text = query.trim().toLowerCase();
     return !text || `${item.ref} ${item.customer}`.toLowerCase().includes(text);
@@ -50,23 +68,25 @@ export default function AdminInvoices() {
         <section className="sm-panel" aria-labelledby="gp-flag">
           <div className="sm-panel__head">
             <h2 id="gp-flag">Puntos por factura</h2>
-            <StatusBadge tone="off">Desactivado</StatusBadge>
+            <StatusBadge tone="on">Piloto activo</StatusBadge>
           </div>
           <p style={{ padding: '12px 16px 16px', margin: 0, color: 'var(--sm-muted)' }}>
-            Mientras esté desactivado, ninguna caja muestra QR y nada se acredita. Se activa por sucursal y caja, empezando en modo sombra.
+            Piloto: <strong style={{ color: 'var(--sm-text)' }}>{GOLD_SETTINGS.pilot}</strong>. Las demás cajas no muestran QR hasta activarlas.
           </p>
         </section>
 
         <section className="sm-panel" aria-labelledby="gp-today">
           <div className="sm-panel__head">
             <h2 id="gp-today">Hoy</h2>
-            <span className="dm-note">Granada leída 10:47:05 · Masaya sin conexión desde 10:12</span>
+            <span className="dm-note">Granada · Caja 3 leída 10:47:05</span>
           </div>
           <dl className="dm-figures" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-            <div><dt>Facturas reclamadas</dt><dd>{ADMIN_METRICS.claimedInvoices}</dd><small>{ADMIN_METRICS.expired} vencidas sin reclamar</small></div>
+            <div><dt>Facturas reclamadas</dt><dd>{ADMIN_METRICS.claimedInvoices}</dd><small>{ADMIN_METRICS.available} disponibles, {ADMIN_METRICS.expired} vencidas</small></div>
             <div><dt>Puntos en tienda</dt><dd>{ADMIN_METRICS.inStorePoints.toLocaleString('en-US')}</dd><small>Por QR de factura</small></div>
             <div><dt>Puntos en línea</dt><dd>{ADMIN_METRICS.onlinePoints.toLocaleString('en-US')}</dd><small>Pedidos enviados o entregados</small></div>
-            <div><dt>Por revisar</dt><dd>{ADMIN_METRICS.review + ADMIN_METRICS.pending}</dd><small>{ADMIN_METRICS.review} en revisión, {ADMIN_METRICS.pending} no mostradas</small></div>
+            <div><dt>En revisión</dt><dd>{ADMIN_METRICS.review}</dd><small>Coinciden con un pedido en línea</small></div>
+            <div><dt>Saldos negativos</dt><dd>{ADMIN_METRICS.negativeAccounts}</dd><small>Cuentas, −{ADMIN_METRICS.negativePoints} pts en total</small></div>
+            <div><dt>Vencimiento</dt><dd>−{ADMIN_METRICS.expiryRun.points}</dd><small>{ADMIN_METRICS.expiryRun.date}: {ADMIN_METRICS.expiryRun.accounts} cuentas, {ADMIN_METRICS.expiryRun.notices} avisos enviados</small></div>
           </dl>
         </section>
 
@@ -82,17 +102,20 @@ export default function AdminInvoices() {
                   <th>Pantalla</th>
                   <th>Estado</th>
                   <th className="dm-hide-phone">Última lectura</th>
-                  <th className="is-num">En espera</th>
+                  <th className="is-num">Tickets hoy</th>
                   <th className="is-actions"><span className="sm-visually-hidden">Acciones</span></th>
                 </tr>
               </thead>
               <tbody>
                 {ADMIN_DISPLAYS.map((display) => (
                   <tr key={display.id}>
-                    <td><strong>{display.label}</strong><div className="dm-note">{display.id}</div></td>
-                    <td><StatusBadge tone={display.state === 'on' ? 'on' : 'warn'}>{display.state === 'on' ? 'Conectada' : 'Sin conexión'}</StatusBadge></td>
+                    <td>
+                      <strong>{display.label}</strong>
+                      <div className="dm-note">{display.pilot ? 'Piloto · laptop a pantalla completa' : display.id}</div>
+                    </td>
+                    <td><StatusBadge tone={display.state === 'on' ? 'on' : 'off'}>{display.state === 'on' ? 'Conectada' : 'Sin activar'}</StatusBadge></td>
                     <td className="dm-hide-phone">{display.lastSync}</td>
-                    <td className="is-num">{display.queue}</td>
+                    <td className="is-num">{display.today}</td>
                     <td className="is-actions">
                       <Button variant="ghost">Editar</Button>
                       <RowMenu
@@ -100,7 +123,7 @@ export default function AdminInvoices() {
                         items={[
                           { label: 'Abrir pantalla', icon: 'external' },
                           { label: 'Cambiar clave de la pantalla', icon: 'settings' },
-                          { label: 'Desactivar', icon: 'close' },
+                          { label: display.state === 'on' ? 'Desactivar' : 'Activar', icon: display.state === 'on' ? 'close' : 'check' },
                         ]}
                       />
                     </td>
@@ -117,6 +140,16 @@ export default function AdminInvoices() {
           </div>
           <div className="sm-toolbar" style={{ padding: '0 16px 12px', flexWrap: 'wrap' }}>
             <SearchField label="Buscar factura" value={query} onChange={setQuery} placeholder="Factura o código de cliente" />
+            <Select
+              label="Origen"
+              value={origin}
+              onChange={setOrigin}
+              options={[
+                { value: 'all', label: 'En tienda y en línea' },
+                { value: 'store', label: 'En tienda' },
+                { value: 'online', label: 'En línea' },
+              ]}
+            />
             <Select
               label="Estado"
               value={state}
@@ -141,9 +174,10 @@ export default function AdminInvoices() {
                 <tr>
                   <th>Factura</th>
                   <th className="dm-hide-phone">Hora</th>
-                  <th className="is-num">Monto elegible</th>
+                  <th className="is-num">Subtotal elegible</th>
                   <th className="is-num">Puntos</th>
                   <th className="dm-hide-phone">Cliente</th>
+                  <th className="dm-hide-phone">Cliente en SICAR</th>
                   <th>Estado</th>
                   <th className="is-actions"><span className="sm-visually-hidden">Acciones</span></th>
                 </tr>
@@ -155,13 +189,14 @@ export default function AdminInvoices() {
                     <tr key={item.id}>
                       <td>
                         <strong>{item.ref}</strong>
-                        <div className="dm-note">{item.branch} · Caja {item.caja}</div>
+                        <div className="dm-note">{item.branch} · Caja {item.caja} · {ORIGIN_LABEL[item.origin]}</div>
                         {item.note && <div className="dm-note">{item.note}</div>}
                       </td>
                       <td className="dm-hide-phone">{item.time}</td>
                       <td className="is-num">{formatCordobas(item.amount)}</td>
                       <td className="is-num">{item.points}</td>
-                      <td className="dm-hide-phone">{item.customer}</td>
+                      <td className="dm-hide-phone" style={item.customer.startsWith('TV-') ? { whiteSpace: 'nowrap' } : undefined}>{item.customer}</td>
+                      <td className="dm-hide-phone"><SicarCell value={item.sicar} /></td>
                       <td><StatusBadge tone={meta.tone}>{meta.label}</StatusBadge></td>
                       <td className="is-actions">
                         <Button variant="ghost" onClick={() => setDetail(item)}>Ver</Button>
@@ -169,8 +204,10 @@ export default function AdminInvoices() {
                           label={`Más acciones para la factura ${item.ref}`}
                           items={[
                             ...(item.state === 'review' ? [{ label: 'Resolver revisión', icon: 'check' }] : []),
-                            ...(['missed', 'expired'].includes(item.state) ? [{ label: 'Recuperar QR (excepcional)', icon: 'sync' }] : []),
+                            ...(item.state === 'expired' ? [{ label: 'Recuperar QR (excepcional)', icon: 'sync' }] : []),
                             ...(item.state === 'claimed' ? [{ label: 'Ajuste manual con motivo', icon: 'edit' }] : []),
+                            ...(item.sicar === 'updated' ? [{ label: 'Revertir cliente en SICAR', icon: 'sync' }] : []),
+                            ...(item.sicar === 'pending' ? [{ label: 'Reintentar en SICAR', icon: 'sync' }] : []),
                             { label: 'Ver en SICAR (solo lectura)', icon: 'external' },
                           ]}
                         />
@@ -183,13 +220,16 @@ export default function AdminInvoices() {
           </div>
         </section>
 
-        <Disclosure title="Configuración" summary="Vigencia, tiempos de pantalla y punto de inicio">
+        <Disclosure title="Configuración" summary="Piloto, fórmula, vigencia, reconexión, vencimiento y cliente en SICAR">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-            <Field label="Equivalencia" hint="Se cambia en Miembro Gold › Premios y saldos. No recalcula facturas anteriores.">
-              <input className="sm-input" readOnly value={`C$${GOLD_SETTINGS.amountPerPoint} = ${GOLD_SETTINGS.pointsPerAmount} punto · versión ${GOLD_SETTINGS.formulaVersion}`} />
+            <Field label="Piloto" hint="Ninguna venta anterior genera puntos por QR.">
+              <input className="sm-input" readOnly value={GOLD_SETTINGS.pilot} />
             </Field>
-            <Field label="Vigencia del QR" hint="Desde la compra, aunque la pantalla ya muestre otra.">
-              <input className="sm-input" defaultValue="2 horas" />
+            <Field label="Fórmula" hint={`${GOLD_SETTINGS.formulaBase}. Igual en tienda y en línea. No recalcula movimientos anteriores.`}>
+              <input className="sm-input" readOnly value={formulaLabel} />
+            </Field>
+            <Field label="Vigencia del QR" hint="Desde que se genera. La caja lo vuelve a abrir con doble clic.">
+              <input className="sm-input" readOnly value={GOLD_SETTINGS.qrValidity} />
             </Field>
             <Field label="Tiempo mínimo en pantalla">
               <input className="sm-input" defaultValue="20 segundos" />
@@ -197,11 +237,17 @@ export default function AdminInvoices() {
             <Field label="Máximo en pantalla sin cola">
               <input className="sm-input" defaultValue="3 minutos" />
             </Field>
-            <Field label="Reconexión" hint="Más antiguas quedan como No mostradas.">
-              <input className="sm-input" defaultValue="Mostrar compras de los últimos 30 minutos" />
+            <Field label="Reconexión" hint="Se lee todo lo pendiente. Las atrasadas van a la lista de la caja y no se muestran solas.">
+              <input className="sm-input" readOnly value="Leer todo desde la última venta" />
             </Field>
-            <Field label="Punto de inicio Granada" hint="Ninguna venta anterior genera puntos.">
-              <input className="sm-input" readOnly value="Venta 48100 · 4 dic 2026, 08:00" />
+            <Field label="Vencimiento" hint="Desde la última vez que el cliente sumó, nunca antes del piloto. Aviso 7 días antes. No baja de 0 ni toca puntos reservados.">
+              <input className="sm-input" readOnly value="3 meses sin sumar: −100 puntos por mes" />
+            </Field>
+            <Field label="Saldo negativo" hint="Por anulación o devolución con puntos ya canjeados, en tienda y en línea. Sin canjes hasta compensar.">
+              <input className="sm-input" readOnly value="Permitido" />
+            </Field>
+            <Field label="Cliente en SICAR al reclamar" hint="Solo facturas a Público en general. Por confirmar con el diagnóstico de SICAR y el contador; si no se aprueba, el vínculo queda solo en la tienda.">
+              <input className="sm-input" readOnly value="Por confirmar" />
             </Field>
           </div>
         </Disclosure>
@@ -212,12 +258,14 @@ export default function AdminInvoices() {
           <dl className="dm-services">
             <div><dt>Identificador</dt><dd>{`granada_${detail.id}`}</dd></div>
             <div><dt>Sucursal y caja</dt><dd>{detail.branch} · Caja {detail.caja}</dd></div>
-            <div><dt>Monto elegible</dt><dd>{formatCordobas(detail.amount)}</dd></div>
-            <div><dt>Puntos</dt><dd>{detail.points} (fórmula {GOLD_SETTINGS.formulaVersion})</dd></div>
+            <div><dt>Origen</dt><dd>{ORIGIN_LABEL[detail.origin]}</dd></div>
+            <div><dt>Subtotal elegible</dt><dd>{formatCordobas(detail.amount)}</dd></div>
+            <div><dt>Puntos</dt><dd>{detail.points} ({formulaLabel})</dd></div>
             <div><dt>Cliente</dt><dd>{detail.customer}</dd></div>
+            <div><dt>Cliente en SICAR</dt><dd><SicarCell value={detail.sicar} /></dd></div>
             <div><dt>Estado</dt><dd><StatusBadge tone={STATE_META[detail.state].tone}>{STATE_META[detail.state].label}</StatusBadge></dd></div>
           </dl>
-          <h3 style={{ margin: '16px 0 8px', fontSize: 15 }}>Historial</h3>
+          <h3 style={{ margin: '16px 0 8px', fontSize: 15 }}>Historial (ejemplo)</h3>
           <ol style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6, fontSize: 14 }}>
             {AUDIT.map(([time, title, info]) => (
               <li key={`${time}-${title}`}><strong>{time}</strong> {title}. <span style={{ color: 'var(--sm-muted)' }}>{info}</span></li>
