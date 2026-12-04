@@ -577,6 +577,8 @@ Respuestas a las 16 decisiones de la sección 13. Todas las propuestas y confirm
 | 14 | Escanear **también desde la app**. | Hace falta una versión nueva de Android y iPhone con acceso a la cámara. Es una publicación aparte. |
 | 15 | Código de cliente: **texto y código de barras**. | Los dos en la membresía. |
 | 16 | **Mostrar puntos pendientes.** | Se muestran los puntos de facturas detectadas que todavía no se reclamaron o están en revisión. |
+| 17 | **El conector escribe en Firebase con la cuenta que ya usa el integrador de SICAR**, limitada a su sucursal (aprobado el 4 de diciembre de 2026). | Rol `service` con `branchId`: solo crea y actualiza las facturas, el estado del conector y la pantalla de su sucursal. No acredita puntos: eso lo hace solo la función `gold-invoice` con el SDK de administrador. Las reglas exactas se escriben con el conector, porque dependen del diagnóstico. Se descartan la llave de administrador en cada PC y una llave nueva por sucursal. |
+| 18 | **Solo un administrador prende o apaga el programa** desde Delivery Manager (aprobado el 4 de diciembre de 2026). | Regla de escritura de administrador en `goldInvoiceSettings`, con cada campo validado. Las reglas de Gold se publican solas, sobre las reglas actuales de producción y sin los cambios de seguridad pendientes, que van con la nueva versión. |
 
 ### Escritura del cliente en SICAR (decisiones 3, 4 y 11)
 
