@@ -1,6 +1,7 @@
 import { getDownloadURL, ref as storageRef, uploadString } from 'firebase/storage';
 import { storage } from '../firebase.js';
 import { optimizeBoxImage } from './storeBoxImage.js';
+import { ensureStaffUploadAccess } from './staffSecurity.js';
 
 const STORE_MEDIA_ROOT = 'store';
 const STORE_CATALOG_MEDIA_ROOT = `${STORE_MEDIA_ROOT}/catalog`;
@@ -102,6 +103,10 @@ export async function uploadStoreImage({
   const extension = inferImageExtension(imageData);
   const path = `${String(root || STORE_CATALOG_MEDIA_ROOT).replace(/\/+$/, '')}/${cleanId}/${hash || Date.now()}.${extension}`;
   const imageRef = storageRef(storage, path);
+
+  // Storage only accepts uploads with the admin claim; surface the real reason
+  // (not an administrator, server unavailable) instead of a generic upload error.
+  await ensureStaffUploadAccess();
 
   try {
     await withTimeout(

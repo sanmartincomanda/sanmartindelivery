@@ -1,12 +1,17 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // The web and mobile apps no longer write to this project. Files stay
+    // readable for any link already published; uploads go through the
+    // Admin SDK scripts, which these rules do not affect.
     match /store/{allPaths=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
 
     match /storefront/{allPaths=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
 
     match /{allPaths=**} {
