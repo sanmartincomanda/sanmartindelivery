@@ -244,7 +244,18 @@ Los descuentos de encabezado se tratan según V1/V4. El conector calcula los pun
 
 No ve pedidos, clientes ni saldos.
 
-**Dirección propuesta:** `admintv.sanmartinsr.com/caja/{displayId}`, en modo kiosco (decisión pendiente 12).
+**Una app instalada en la laptop de la caja (decisión 12b).** La pantalla de caja es la app web "Puntos Gold", instalada desde Edge o Chrome. No es una pestaña del navegador ni un programa de Windows aparte.
+
+- **Por qué:** se instala con un clic, tiene su propio ícono y su propia ventana, ocupa toda la pantalla, se actualiza sola con cada publicación, no muestra avisos de instaladores de Windows, no necesita firma de código y usa el mismo código que la web.
+- **Dirección:** `admintv.sanmartinsr.com/caja`. No hace falta cambiar DNS. La caja que se muestra la decide la cuenta con la que se inicia sesión, no la dirección.
+- **Manifiesto** propio con alcance `/caja/` y `display: "fullscreen"`, con `standalone` como respaldo. Hoy el sitio no tiene manifiesto ni service worker: estos serían los primeros, limitados a `/caja/`, así que no tocan la tienda ni las otras rutas de AdminTV. Hay que confirmar en la laptop si Edge abre la app instalada a pantalla completa o en ventana; si abre en ventana, la app ofrece pantalla completa (F11).
+- **Service worker** que guarda solo el armazón de la app (HTML, JS, CSS e íconos). **Nunca** guarda tokens, QR ni facturas.
+- **Pantalla siempre encendida** con Screen Wake Lock mientras la app está abierta.
+- **Arranque con Windows:** en `edge://apps`, la opción de iniciar la app al iniciar sesión. Si no está disponible, un acceso directo en la carpeta Inicio de Windows.
+- **Sesión:** queda iniciada con la cuenta `gold_display` de esa caja, que solo ve su propia caja.
+- **Sin internet:** muestra "Sin conexión" y la última lista que tenía en memoria. No guarda nada en el disco.
+- **Primera vez,** una vez por laptop: abrir `admintv.sanmartinsr.com/caja` en Edge, instalar, iniciar sesión con la cuenta de la caja y activar el arranque con Windows.
+- **Alternativa:** un programa de escritorio (Electron) solo si algún día no se puede usar el navegador.
 
 **Contenido en pantalla.** "Escaneá y sumá tus puntos Miembro Gold", con:
 
@@ -287,7 +298,19 @@ No promete detección inmediata.
 
 Ninguna se salta en silencio.
 
-**Vigencia del QR.** Es independiente del monitor: propuesta de 2 horas, decisión pendiente 2. El cliente que abrió el QR y está iniciando sesión puede terminar aunque la pantalla ya muestre otra venta. Una venta nueva nunca cambia el monto ni el destino de un QR anterior, porque cada token apunta a una sola factura.
+**Elegir otro ticket en la caja (decisión 12b).** La pantalla tiene, a la derecha, la lista de tickets del día de esa caja (y los de ayer).
+
+- **Automático:** la factura nueva aparece sola en el centro, como hasta ahora.
+- **Elegido en caja:** con doble clic, Enter o el botón **Mostrar** de cada fila, el QR de ESE ticket pasa al centro de la pantalla, no a una ventana encima. Se ve la marca "Elegido en caja" y la acción "Volver a la factura nueva".
+- **Si llega una factura nueva mientras hay un ticket elegido,** no lo reemplaza. Aparece el aviso "Llegó una factura nueva" con el botón Mostrar, y la lista se actualiza.
+- **Vuelve a automático:**
+  - cuando se reclama el ticket elegido, después de los 4 segundos de "Puntos acreditados";
+  - con "Volver a la factura nueva";
+  - o después de **3 minutos sin uso** (aprobado).
+- **Un ticket sin QR disponible** (Reclamado, Vencido, Ya sumó online o En revisión) muestra su mensaje en el centro en lugar del QR.
+- Nada de esto muestra datos personales.
+
+**Vigencia del QR.** Es independiente del monitor: 24 horas desde que se genera (decisión 2). El cliente que abrió el QR y está iniciando sesión puede terminar aunque la pantalla ya muestre otra venta. Una venta nueva nunca cambia el monto ni el destino de un QR anterior, porque cada token apunta a una sola factura.
 
 ---
 
@@ -549,6 +572,7 @@ Respuestas a las 16 decisiones de la sección 13. Todas las propuestas y confirm
 | 9 | **Vencimiento:** después de 3 meses sin acumular, se quitan 100 puntos por mes. | **Aprobado:** la inactividad se cuenta desde la última vez que el cliente ganó puntos, online o en tienda, y nunca desde antes de la fecha de activación, para que nadie pierda puntos el día del lanzamiento. El vencimiento se detiene en 0 y no genera saldo negativo. Solo afecta puntos disponibles, nunca los reservados para un premio. Se avisa una semana antes, por la app o por notificación, y cada descuento queda como movimiento "Vencimiento". Reemplaza a `pointsExpirationMonths`, que hoy no se aplica. |
 | 10 | **Piloto:** Granada, Caja 3, desde el 1 de enero. | El punto de inicio es la primera venta de la Caja 3 del 1 de enero de 2027. En diciembre, el conector corre en modo silencioso para compararlo con SICAR. |
 | 12 | La pantalla de caja es una **laptop**. | Navegador a pantalla completa, con una cuenta de pantalla limitada a esa caja. La pantalla tiene que mirar al cliente; si no, conviene un monitor externo. |
+| 12b | La pantalla de caja es **una app descargada** donde salen los QR, y se puede **elegir otro ticket** para presentarlo (4 de diciembre de 2026). | App web instalada ("Puntos Gold") en la laptop, en `admintv.sanmartinsr.com/caja`, con su ícono, su ventana, pantalla completa y actualización automática. Elegir un ticket de la lista (doble clic, Enter o Mostrar) lo pone en el centro de la pantalla; una factura nueva no lo reemplaza, solo avisa. **Aprobado** (con la vista previa, el mismo día): vuelve sola a la factura nueva después de 3 minutos sin uso. Detalle en la sección 4. |
 | 13 | Los pedidos online ya ganan puntos, y online y tienda son **los mismos puntos**. | Un solo saldo. La factura de un pedido online no muestra QR: muestra "Este pedido ya sumó sus puntos". **Aprobado.** |
 | 14 | Escanear **también desde la app**. | Hace falta una versión nueva de Android y iPhone con acceso a la cámara. Es una publicación aparte. |
 | 15 | Código de cliente: **texto y código de barras**. | Los dos en la membresía. |

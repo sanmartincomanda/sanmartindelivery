@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './goldPreview.css';
 import AdminInvoices from './AdminInvoices.jsx';
-import CashierDisplay from './CashierDisplay.jsx';
+import CashierDisplay, { CashierSetup } from './CashierDisplay.jsx';
 import {
   ClaimScreen,
   HowItWorksScreen,
@@ -81,20 +81,26 @@ const SCREENS = [
     states: [
       { id: 'caja', label: 'Mostrando QR' },
       { id: 'caja-cola', label: 'Con cola' },
-      { id: 'caja-reabierto', label: 'QR reabierto (doble clic)' },
+      { id: 'caja-elegido', label: 'Elegido en caja' },
+      { id: 'caja-elegido-nueva', label: 'Elegido y llega una nueva' },
+      { id: 'caja-elegido-sin-qr', label: 'Elegido sin QR' },
       { id: 'caja-pedido-online', label: 'Pedido online' },
       { id: 'caja-acreditados', label: 'Puntos acreditados' },
       { id: 'caja-espera', label: 'En espera' },
       { id: 'caja-sin-conexion', label: 'Sin conexión' },
       { id: 'caja-reconectada', label: 'Al reconectar' },
+      { id: 'caja-primera-vez', label: 'Primera vez (instalar)' },
     ],
   },
   { id: 'admin', label: 'Delivery Manager' },
 ];
 
 const ALL_IDS = SCREENS.flatMap((screen) => [screen.id, ...(screen.states || []).map((state) => state.id)]);
+// Links shared before the cashier app replaced the reopen modal.
+const OLD_IDS = { 'caja-reabierto': 'caja-elegido' };
 const readHash = () => {
-  const value = window.location.hash.replace('#', '');
+  const raw = window.location.hash.replace('#', '');
+  const value = OLD_IDS[raw] || raw;
   return ALL_IDS.includes(value) ? value : 'membresia';
 };
 const screenOf = (id) => SCREENS.find((screen) => id === screen.id || (screen.states || []).some((state) => state.id === id));
@@ -108,6 +114,17 @@ const chip = (active) => ({
   background: active ? '#142c3c' : '#fff',
   border: '1px solid #d8c69a',
 });
+
+const simChip = {
+  ...chip(false),
+  font: 'inherit',
+  borderStyle: 'dashed',
+  borderColor: '#a2833e',
+  cursor: 'pointer',
+};
+
+// Preview-only: events the cashier display listens to.
+const simulate = (what) => window.dispatchEvent(new CustomEvent('gp-caja-sim', { detail: what }));
 
 function PreviewBar({ current }) {
   const screen = screenOf(current);
@@ -134,6 +151,13 @@ function PreviewBar({ current }) {
               {state.label}
             </a>
           ))}
+          {CASHIER_STATES[current] && !['offline', 'setup'].includes(CASHIER_STATES[current]) && (
+            <>
+              <span style={{ margin: '0 6px 0 10px' }}>Simular:</span>
+              <button type="button" data-sim="invoice" style={simChip} onClick={() => simulate('invoice')}>Factura nueva</button>
+              <button type="button" data-sim="claim" style={simChip} onClick={() => simulate('claim')}>Reclamo del QR en pantalla</button>
+            </>
+          )}
         </nav>
       )}
     </div>
@@ -151,12 +175,15 @@ const MOVEMENT_STATES = {
 const CASHIER_STATES = {
   caja: 'showing',
   'caja-cola': 'queue',
-  'caja-reabierto': 'reopened',
+  'caja-elegido': 'chosen',
+  'caja-elegido-nueva': 'chosenNew',
+  'caja-elegido-sin-qr': 'chosenDone',
   'caja-pedido-online': 'online',
   'caja-acreditados': 'claimed',
   'caja-espera': 'waiting',
   'caja-sin-conexion': 'offline',
   'caja-reconectada': 'reconnected',
+  'caja-primera-vez': 'setup',
 };
 
 function renderScreen(id) {
@@ -176,6 +203,7 @@ function renderScreen(id) {
   if (id === 'movimientos') return <MovementsScreen />;
   if (MOVEMENT_STATES[id]) return <MovementsScreen openId={MOVEMENT_STATES[id]} />;
   if (id === 'como-funciona') return <HowItWorksScreen />;
+  if (id === 'caja-primera-vez') return <CashierSetup />;
   if (CASHIER_STATES[id]) return <CashierDisplay state={CASHIER_STATES[id]} />;
   return <AdminInvoices />;
 }

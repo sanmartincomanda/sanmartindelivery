@@ -803,9 +803,9 @@
 }
 
 /* ================= Cashier display ================= */
-/* A laptop at full screen, facing the customer: the stage on the left, the
-   day's tickets of the till on the right. */
-.gp-display {
+/* The "Puntos Gold" app installed on the till laptop, facing the customer:
+   the stage on the left, the day's tickets of the till on the right. */
+.gp-appwin {
   --gp-blue: #0044c5;
   --gp-ink: #142c3c;
   --gp-muted: #586875;
@@ -814,10 +814,226 @@
   --gp-gold-surface: #f8f3e7;
   --gp-gold-line: #e5d7b8;
   --gp-gold-text: #614916;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   height: calc(100dvh - var(--gp-bar, 0px));
-  min-height: 560px;
+  min-height: 600px;
+  background: #fff;
+  color: var(--gp-ink);
+}
+
+.gp-appwin *,
+.gp-appwin *::before {
+  box-sizing: border-box;
+}
+
+/* Title bar of a maximized installed app (no address bar). */
+.gp-appwin__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding-left: 12px;
+  border-bottom: 1px solid var(--gp-line);
+  background: var(--gp-soft);
+  font: 400 13px/1 "Segoe UI", system-ui, sans-serif;
+}
+
+.gp-appwin__bar img {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.gp-appwin__name {
+  font-weight: 600;
+}
+
+.gp-appwin__place {
+  color: var(--gp-muted);
+}
+
+.gp-appwin__controls {
+  display: flex;
+  align-self: stretch;
+  margin-left: auto;
+}
+
+.gp-appwin__controls svg {
+  width: 46px;
+  height: 100%;
+  padding: 12px 18px;
+  fill: none;
+  stroke: var(--gp-muted);
+  stroke-width: 1;
+}
+
+/* Before installing: Edge with the page open. */
+.gp-appwin__bar.is-browser {
+  align-items: flex-end;
+  height: 38px;
+  background: #e9edf0;
+}
+
+.gp-browser__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 40px 0 12px;
+  border-radius: 8px 8px 0 0;
+  background: #fff;
+}
+
+.gp-browser__tab img {
+  border-radius: 0;
+}
+
+.gp-appwin__bar.is-browser .gp-appwin__controls {
+  align-self: flex-start;
+  height: 34px;
+}
+
+.gp-browser__toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--gp-line);
+  font: 400 13px/1 "Segoe UI", system-ui, sans-serif;
+}
+
+.gp-browser__url {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #f1f3f4;
+}
+
+.gp-browser__url svg,
+.gp-browser__install svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.gp-browser__install {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--gp-blue);
+  border-radius: 999px;
+  color: var(--gp-blue);
+  font-weight: 600;
+}
+
+/* First time: install steps. */
+.gp-setup {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: clamp(24px, 5vh, 48px) 24px;
+  font-family: "Space Grotesk", system-ui, sans-serif;
+}
+
+.gp-setup__intro img {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.gp-setup h1 {
+  margin: 16px 0 8px;
+  font-size: clamp(26px, 2.6vw, 34px);
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.gp-setup__intro p {
+  margin: 0;
+  max-width: 56ch;
+  color: var(--gp-muted);
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.gp-setup__steps {
+  display: grid;
+  gap: 18px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.gp-setup__steps li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 2px;
+  counter-increment: step;
+}
+
+.gp-setup__steps li::before {
+  content: counter(step);
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--gp-gold-line);
+  border-radius: 50%;
+  background: var(--gp-gold-surface);
+  color: var(--gp-gold-text);
+  font-weight: 600;
+}
+
+.gp-setup__steps b {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.gp-setup__steps span {
+  max-width: 60ch;
+  color: var(--gp-muted);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.gp-setup__notes {
+  display: grid;
+  gap: 6px;
+  margin: 28px 0 0;
+  padding: 14px 18px 14px 34px;
+  border-radius: 10px;
+  background: var(--gp-soft);
+  color: var(--gp-muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.gp-display {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
   background: #fff;
   color: var(--gp-ink);
   font-family: "Space Grotesk", system-ui, sans-serif;
@@ -869,13 +1085,15 @@
 }
 
 .gp-display__stage {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
 
 .gp-display__body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -891,8 +1109,27 @@
 }
 
 .gp-display__qr svg {
+  display: block;
   width: clamp(180px, min(26vw, 44vh), 420px);
   height: auto;
+}
+
+.gp-display__stage.is-chosen .gp-display__qr svg {
+  width: clamp(170px, min(24vw, 36vh), 380px);
+}
+
+.gp-display__stage.is-chosen .gp-display__body {
+  padding-top: clamp(14px, 2vw, 28px);
+  padding-bottom: clamp(14px, 2vw, 28px);
+}
+
+.gp-display__stage.is-chosen .gp-display__body h1 {
+  margin-bottom: clamp(10px, 1.4vw, 20px);
+  font-size: clamp(24px, 2.6vw, 42px);
+}
+
+.gp-display__stage.is-chosen .gp-display__points b {
+  font-size: clamp(32px, 4vw, 64px);
 }
 
 .gp-display h1 {
@@ -1001,6 +1238,8 @@
 }
 
 .gp-display__center {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   place-items: center;
   align-content: center;
@@ -1031,6 +1270,13 @@
   color: var(--gp-gold-text);
 }
 
+.gp-display__center .gp-display__facts-line {
+  max-width: 64ch;
+  color: var(--gp-ink);
+  font-size: clamp(15px, 1.5vw, 20px);
+  font-weight: 600;
+}
+
 .gp-display__check.is-online {
   background: #eef3fd;
   color: var(--gp-blue);
@@ -1049,6 +1295,85 @@
   background: #fff3dc;
   color: #7f4c00;
   font-size: clamp(15px, 1.5vw, 20px);
+}
+
+/* ---------- Ticket chosen in the till ---------- */
+.gp-chosen {
+  flex: none;
+  padding: 10px clamp(20px, 3vw, 40px);
+  border-bottom: 1px solid var(--gp-line);
+  background: var(--gp-soft);
+}
+
+.gp-chosen__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.gp-chosen__row p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: clamp(15px, 1.4vw, 18px);
+}
+
+.gp-chosen__tag {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--gp-ink);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gp-chosen__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--gp-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--gp-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.gp-chosen__hint {
+  margin: 4px 0 0;
+  color: var(--gp-muted);
+  font-size: 13px;
+}
+
+.gp-chosen__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 10px;
+  background: #eef3fd;
+  color: #0b3a8f;
+  font-size: 15px;
+}
+
+.gp-chosen__notice button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--gp-blue);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 /* ---------- Tickets of the till ---------- */
@@ -1124,14 +1449,21 @@
   border-bottom: 1px solid var(--gp-line);
 }
 
+.gp-trow {
+  position: relative;
+}
+
 .gp-ticket {
   display: grid;
-  grid-template-columns: 60px minmax(0, 1fr) 118px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "ref status"
+    "amount .";
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   width: 100%;
-  min-height: 56px;
-  padding: 8px 16px;
+  min-height: 72px;
+  padding: 10px 16px;
   border: 0;
   border-top: 1px solid var(--gp-line);
   background: #fff;
@@ -1153,30 +1485,55 @@
   outline-offset: -3px;
 }
 
+.gp-ticket__ref {
+  grid-area: ref;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.gp-ticket__ref b {
+  font-size: 15px;
+}
+
 .gp-ticket small {
-  display: block;
   color: var(--gp-muted);
   font-size: 12px;
 }
 
-.gp-ticket__ref b {
-  display: block;
-  font-size: 15px;
-}
-
 .gp-ticket__amount {
+  grid-area: amount;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
-.gp-ticket__state {
-  display: grid;
-  justify-items: end;
-  gap: 2px;
+.gp-ticket__amount small {
+  margin-left: 8px;
 }
 
-.gp-ticket__state small {
-  font-size: 11px;
+.gp-ticket .gp-tstatus {
+  grid-area: status;
+  justify-self: end;
+}
+
+.gp-ticket__show {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--gp-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--gp-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gp-ticket__show:hover {
+  border-color: var(--gp-ink);
 }
 
 .gp-tstatus {
@@ -1194,99 +1551,13 @@
 .gp-tstatus.is-online { background: #eef3fd; color: var(--gp-blue); }
 .gp-tstatus.is-review { background: #fff3dc; color: #7f4c00; }
 
-/* ---------- Reopened ticket (double click) ---------- */
-.gp-dmodal {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(20, 44, 60, 0.42);
-}
-
-.gp-dmodal__panel {
-  width: min(100%, 880px);
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
-  padding: clamp(16px, 2.4vw, 28px);
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 18px 48px rgba(20, 44, 60, 0.24);
-}
-
-.gp-dmodal__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.gp-dmodal__head h2 {
-  margin: 0;
-  font-size: clamp(18px, 1.8vw, 24px);
-  letter-spacing: -0.02em;
-}
-
-.gp-dmodal__close {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--gp-line);
-  border-radius: 8px;
-  background: #fff;
-  color: var(--gp-ink);
-  font-weight: 600;
-}
-
-.gp-dmodal__body {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(16px, 3vw, 40px);
-}
-
-.gp-dmodal__body .gp-display__qr svg {
-  width: clamp(180px, min(30vw, 52vh), 400px);
-}
-
-.gp-dmodal .gp-display__points b {
-  font-size: clamp(34px, 4vw, 60px);
-  white-space: nowrap;
-}
-
-.gp-dmodal__message {
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  padding: 16px 0;
-  text-align: center;
-}
-
-.gp-dmodal__message h3 {
-  margin: 0;
-  font-size: clamp(22px, 2.6vw, 34px);
-  letter-spacing: -0.03em;
-}
-
-.gp-dmodal__message p {
-  margin: 0;
-  max-width: 44ch;
-  color: var(--gp-muted);
-}
-
-.gp-dmodal__message .gp-dmodal__facts {
-  color: var(--gp-ink);
-  font-weight: 600;
-}
-
 @media (max-width: 900px) {
-  .gp-display {
+  .gp-appwin {
     height: auto;
     min-height: calc(100dvh - var(--gp-bar, 0px));
+  }
+
+  .gp-display {
     grid-template-rows: auto auto auto;
   }
 
@@ -1305,8 +1576,7 @@
 }
 
 @media (max-width: 760px) {
-  .gp-display__body,
-  .gp-dmodal__body {
+  .gp-display__body {
     grid-template-columns: 1fr;
     justify-items: center;
     text-align: center;
@@ -1327,7 +1597,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .gp-store *,
-  .gp-display * {
+  .gp-appwin * {
     animation: none !important;
     transition: none !important;
   }

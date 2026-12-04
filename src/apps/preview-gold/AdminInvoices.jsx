@@ -111,7 +111,7 @@ export default function AdminInvoices() {
                   <tr key={display.id}>
                     <td>
                       <strong>{display.label}</strong>
-                      <div className="dm-note">{display.pilot ? 'Piloto · laptop a pantalla completa' : display.id}</div>
+                      <div className="dm-note">{display.pilot ? 'Piloto · app Puntos Gold en la laptop' : display.id}</div>
                     </td>
                     <td><StatusBadge tone={display.state === 'on' ? 'on' : 'off'}>{display.state === 'on' ? 'Conectada' : 'Sin activar'}</StatusBadge></td>
                     <td className="dm-hide-phone">{display.lastSync}</td>
@@ -228,7 +228,7 @@ export default function AdminInvoices() {
             <Field label="Fórmula" hint={`${GOLD_SETTINGS.formulaBase}. Igual en tienda y en línea. No recalcula movimientos anteriores.`}>
               <input className="sm-input" readOnly value={formulaLabel} />
             </Field>
-            <Field label="Vigencia del QR" hint="Desde que se genera. La caja lo vuelve a abrir con doble clic.">
+            <Field label="Vigencia del QR" hint="Desde que se genera. En la caja se vuelve a poner en pantalla con doble clic o Mostrar.">
               <input className="sm-input" readOnly value={GOLD_SETTINGS.qrValidity} />
             </Field>
             <Field label="Tiempo mínimo en pantalla">
