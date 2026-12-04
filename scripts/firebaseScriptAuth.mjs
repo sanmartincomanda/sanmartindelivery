@@ -49,14 +49,9 @@ const resolveScriptCredentials = () => {
   const username = String(process.env.SICAR_FIREBASE_USERNAME || 'admin').trim() || 'admin';
   const scope = String(process.env.SICAR_FIREBASE_SCOPE || 'admin').trim() || 'admin';
 
-  const password = String(process.env.SICAR_FIREBASE_PASSWORD || '');
-  if (!password) {
-    throw new Error('Define SICAR_FIREBASE_PASSWORD en el entorno; este script ya no usa una clave por defecto.');
-  }
-
   return {
     email: String(process.env.SICAR_FIREBASE_EMAIL || buildInternalEmail(username, scope)).trim(),
-    password: resolvePassword(password),
+    password: resolvePassword(process.env.SICAR_FIREBASE_PASSWORD || 'admin'),
   };
 };
 

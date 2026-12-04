@@ -23,8 +23,6 @@ import {
   serializeStoreAddresses,
 } from './storeAddresses';
 
-const isPermissionDenied = (error) => /permission[_ ]denied/i.test(`${error?.code || ''} ${error?.message || ''}`);
-
 export const STORE_USERS_PATH = 'storeUsers';
 const runStoreLogin = createStoreLoginRunner();
 
@@ -335,25 +333,14 @@ export async function ensureStoreUser({
       storeUserKey: userKey,
       updatedAt: now,
     };
-    try {
-      await update(ref(database, `clients/${clientKey}`), clientPayload);
-    } catch (error) {
-      if (!isPermissionDenied(error)) {
-        throw error;
-      }
-      // Legacy link to a client record owned by someone else: the rules keep it
-      // intact, so the profile is saved without touching that record.
-      clientPayload = null;
-    }
+    await update(ref(database, `clients/${clientKey}`), clientPayload);
   }
 
-  if (clientPayload) {
-    await setClientDirectoryEntry(clientKey, {
-      ...clientPayload,
-      createdByRole: 'client',
-      updatedAt: now,
-    });
-  }
+  await setClientDirectoryEntry(clientKey, {
+    ...clientPayload,
+    createdByRole: 'client',
+    updatedAt: now,
+  });
 
   await set(userRef, {
     ...(existingUser || {}),

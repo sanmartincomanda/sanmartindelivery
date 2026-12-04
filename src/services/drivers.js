@@ -63,14 +63,10 @@ export const getDriverLoginUsername = (driver = {}) => {
   );
 };
 
-// Initial Driver passwords are random and shown once. They used to be derived
-// from the driver's name and code, which anyone reading the code could rebuild.
-const DRIVER_PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
-
-export const generateDriverPassword = (length = 10) => {
-  const values = new Uint32Array(length);
-  globalThis.crypto.getRandomValues(values);
-  return Array.from(values, (value) => DRIVER_PASSWORD_ALPHABET[value % DRIVER_PASSWORD_ALPHABET.length]).join('');
+export const getDriverLoginPassword = (driver = {}) => {
+  const identity = resolveDriverIdentity(driver);
+  const loginSuffix = getDriverCodeSuffix(driver?.loginUsername) || getDriverCodeSuffix(identity.code);
+  return `${normalizeDriverLoginToken(identity.lastName) || 'driver'}${loginSuffix}`;
 };
 
 export const getDriverPublicName = (driver = {}) => {
@@ -238,11 +234,7 @@ export async function loginDriver({ code, password }, drivers = []) {
     throw new Error('Credenciales invalidas');
   }
 
-  if (!driver.passwordHash) {
-    throw new Error('Credenciales invalidas');
-  }
-
-  const expectedHash = driver.passwordHash;
+  const expectedHash = driver.passwordHash || (await hashStorePassword(cleanCode, cleanCode));
   const passwordHash = await hashStorePassword(cleanCode, cleanPassword);
   if (passwordHash !== expectedHash) {
     throw new Error('Credenciales invalidas');

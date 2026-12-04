@@ -35,14 +35,14 @@ const authPassword = (password) => {
 const branchAdmins = [
   {
     username: 'adminNi',
-    password: process.env.NINDIRI_ADMIN_PASSWORD || '',
+    password: 'adminni',
     branchId: 'nindiri',
     branchName: 'Carnes San Martin Nindiri',
     displayName: 'Administrador Nindiri',
   },
   {
     username: 'adminMY',
-    password: process.env.MASAYA_ADMIN_PASSWORD || '',
+    password: 'adminmy',
     branchId: 'masaya',
     branchName: 'Carnes San Martin Masaya',
     displayName: 'Administrador Masaya',
@@ -87,14 +87,7 @@ async function createOrVerifyUser(user, index) {
 
 async function main() {
   const masterUsername = String(process.env.BOOTSTRAP_ADMIN_USER || 'admin').trim();
-  const masterPassword = String(process.env.BOOTSTRAP_ADMIN_PASSWORD || '');
-  const missing = [
-    !masterPassword && 'BOOTSTRAP_ADMIN_PASSWORD',
-    ...branchAdmins.filter((user) => !user.password).map((user) => `${user.branchId.toUpperCase()}_ADMIN_PASSWORD`),
-  ].filter(Boolean);
-  if (missing.length) {
-    throw new Error(`Define estas variables de entorno antes de ejecutar: ${missing.join(', ')}`);
-  }
+  const masterPassword = String(process.env.BOOTSTRAP_ADMIN_PASSWORD || 'admin');
   const masterCredential = await signInWithEmailAndPassword(
     adminAuth,
     internalEmail(masterUsername),

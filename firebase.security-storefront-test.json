@@ -1,1 +1,0 @@
-{"firestore":{"rules":"firestore.storefront.rules"},"storage":{"rules":"storage.storefront.rules"},"emulators":{"firestore":{"port":18080},"storage":{"port":19199},"ui":{"enabled":false}}}

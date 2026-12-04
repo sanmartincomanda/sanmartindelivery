@@ -162,7 +162,7 @@ export async function provisionDriverAuthAccount({
       });
     } catch (signInError) {
       const credentialError = new Error(
-        `El usuario ${cleanUsername} ya existe. Restablecé su clave con scripts/rotateInternalPasswords.mjs y volvé a guardar.`
+        `El usuario ${cleanUsername} ya existe, pero su clave no coincide con la clave mostrada.`
       );
       credentialError.code = signInError?.code || 'auth/driver-credential-conflict';
       throw credentialError;

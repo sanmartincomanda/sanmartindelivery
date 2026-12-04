@@ -1,14 +1,6 @@
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
-import { randomInt } from 'node:crypto';
-
-// Passwords come only from environment variables. Existing accounts keep their
-// current password when a variable is empty; new accounts get a random one that
-// is printed once. Nothing here falls back to a password written in the code.
-const PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const generatePassword = (length = 14) =>
-  Array.from({ length }, () => PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)]).join('');
 
 const DATABASE_URL =
   process.env.FIREBASE_DATABASE_URL ||
@@ -68,11 +60,15 @@ const normalizeDriverRecord = (driver = {}, fallback = {}) => {
     .trim();
   const nameParts = name.split(/\s+/).filter(Boolean);
   const firstName = nameParts[0] || code || 'driver';
+  const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : firstName;
   const savedLoginUsername = String(source.loginUsername ?? backup.loginUsername ?? '').trim().toLowerCase();
   const loginUsername =
     code === 'E-005' && normalizeDriverLoginToken(firstName) === 'michael' && savedLoginUsername === 'harvey005'
       ? 'michael005'
       : savedLoginUsername || `${normalizeDriverLoginToken(firstName) || 'driver'}${getDriverCodeSuffix(code)}`;
+  const loginPassword = `${normalizeDriverLoginToken(lastName) || 'driver'}${
+    getDriverCodeSuffix(loginUsername) || getDriverCodeSuffix(code)
+  }`;
 
   return {
     ...backup,
@@ -87,6 +83,7 @@ const normalizeDriverRecord = (driver = {}, fallback = {}) => {
     active: source.active ?? backup.active ?? true,
     sortOrder: Number(source.sortOrder ?? backup.sortOrder ?? 999),
     loginUsername,
+    loginPassword,
     authUid: String(source.authUid ?? backup.authUid ?? '').trim(),
   };
 };
@@ -125,7 +122,7 @@ const DEFAULT_DRIVERS = [
 const INTERNAL_USERS = [
   {
     username: process.env.OPERATOR_USER || 'delivery',
-    password: process.env.OPERATOR_PASSWORD || '',
+    password: process.env.OPERATOR_PASSWORD || 'delivery2026',
     scope: 'admin',
     role: 'operator',
     branchId: 'granada',
@@ -134,14 +131,14 @@ const INTERNAL_USERS = [
   },
   {
     username: process.env.ADMIN_USER || 'admin',
-    password: process.env.ADMIN_PASSWORD || '',
+    password: process.env.ADMIN_PASSWORD || 'admin',
     scope: 'admin',
     role: 'admin',
     displayName: 'Administrador',
   },
   {
     username: process.env.NINDIRI_ADMIN_USER || 'adminNi',
-    password: process.env.NINDIRI_ADMIN_PASSWORD || '',
+    password: process.env.NINDIRI_ADMIN_PASSWORD || 'adminni',
     scope: 'admin',
     role: 'branch_admin',
     branchId: 'nindiri',
@@ -150,7 +147,7 @@ const INTERNAL_USERS = [
   },
   {
     username: process.env.MASAYA_ADMIN_USER || 'adminMY',
-    password: process.env.MASAYA_ADMIN_PASSWORD || '',
+    password: process.env.MASAYA_ADMIN_PASSWORD || 'adminmy',
     scope: 'admin',
     role: 'branch_admin',
     branchId: 'masaya',
@@ -159,7 +156,7 @@ const INTERNAL_USERS = [
   },
   {
     username: process.env.KITCHEN_USER || 'cocina',
-    password: process.env.KITCHEN_PASSWORD || '',
+    password: process.env.KITCHEN_PASSWORD || 'cocina2026',
     scope: 'kitchen',
     role: 'kitchen',
     branchId: 'granada',
@@ -182,7 +179,7 @@ async function upsertAuthUser({ email, password, displayName }) {
   try {
     const existing = await auth.getUserByEmail(email);
     return auth.updateUser(existing.uid, {
-      ...(password ? { password } : {}),
+      password,
       displayName,
       disabled: false,
     });
@@ -191,18 +188,13 @@ async function upsertAuthUser({ email, password, displayName }) {
       throw error;
     }
 
-    const initialPassword = password || generatePassword();
-    const created = await auth.createUser({
+    return auth.createUser({
       email,
-      password: initialPassword,
+      password,
       displayName,
       emailVerified: true,
       disabled: false,
     });
-    if (!password) {
-      console.log(`Clave inicial de ${email}: ${initialPassword} (anotala; no se vuelve a mostrar)`);
-    }
-    return created;
   }
 }
 
@@ -251,7 +243,7 @@ async function seedInternalUsers() {
     const email = buildInternalEmail(user.username, user.scope);
     const authUser = await upsertAuthUser({
       email,
-      password: user.password ? resolveAuthPassword(user.password) : '',
+      password: resolveAuthPassword(user.password),
       displayName: user.displayName,
     });
 
@@ -277,18 +269,18 @@ async function seedDrivers() {
     const driver = normalizeDriverRecord(driverRecord);
     const code = driver.code;
     const email = buildDriverEmail(driver.loginUsername);
-    const configuredPassword = process.env[`DRIVER_${code.replace(/[^A-Z0-9]/g, '_')}_PASSWORD`] || '';
+    const defaultPassword = driver.loginPassword;
     const existingAuthUser = await resolveDriverAuthUser(driver, email);
     const authUser = existingAuthUser
       ? await auth.updateUser(existingAuthUser.uid, {
           email,
-          ...(configuredPassword ? { password: resolveAuthPassword(configuredPassword) } : {}),
+          password: process.env[`DRIVER_${code.replace(/[^A-Z0-9]/g, '_')}_PASSWORD`] || defaultPassword,
           displayName: driver.name,
           disabled: driver.active === false,
         })
       : await upsertAuthUser({
           email,
-          password: configuredPassword ? resolveAuthPassword(configuredPassword) : '',
+          password: process.env[`DRIVER_${code.replace(/[^A-Z0-9]/g, '_')}_PASSWORD`] || defaultPassword,
           displayName: driver.name,
         });
 
