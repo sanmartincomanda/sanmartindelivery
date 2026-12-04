@@ -413,6 +413,8 @@ Este es el único cambio al flujo online. Se prueba con las 20 pruebas actuales 
 
 ## 9. Nuevo diseño de Miembro Gold
 
+**Aprobada por el dueño el 4 de diciembre de 2026:** la vista previa con las decisiones de la sección 13b (commit `cfc74e6`). Pendientes de esa vista: el cambio de cliente en SICAR (diagnóstico y contador) y escanear el código de barras con el lector de una caja.
+
 La vista previa (`/preview-gold.html`) sigue **solo** la línea visual actual de la tienda:
 
 - tokens de `src/styles/storefrontRetail.css` y `docs/storefront-design-system.md`: azul `#0044c5`, texto `#142c3c` y `#586875`, bordes `#e1e6e9`;
