@@ -120,6 +120,8 @@ Las referencias `archivo:línea` señalan la evidencia. Lo que el repositorio no
 
 ### 1.6 A verificar en la PC de SICAR (solo lectura)
 
+**Forma recomendada:** correr `scripts/sicarGoldDiagnostico.mjs` en cada sucursal, con la guía `docs/gold-sicar-consultas.md`. Usa la conexión del integrador, solo ejecuta `SELECT` y `SHOW` en transacciones de solo lectura, y no copia datos personales. La tabla siguiente queda como referencia para correr las consultas a mano.
+
 Correr en cada sucursal, con `mysql.exe -u root -p -D sicar` o el usuario nuevo de solo lectura. **Solo** consultas `SHOW` y `SELECT`. Guardá el resultado fuera de Git, porque puede traer datos de clientes.
 
 | # | Qué hay que saber | Consulta |
