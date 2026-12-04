@@ -45,11 +45,11 @@ export const MANAGER_GROUPS = Object.freeze([
     ],
   },
   {
-    id: 'tienda',
+    id: 'sucursal',
     label: 'Tienda de sucursal',
     icon: 'operation',
     tools: [
-      { id: 'sucursal', label: 'Tienda de sucursal', screen: 'branchStore', roles: ['branch_admin'], legacy: 'tienda_virtual' },
+      { id: 'tienda', label: 'Tienda de sucursal', screen: 'branchStore', roles: ['branch_admin'], legacy: 'tienda_virtual' },
     ],
   },
   {
@@ -127,7 +127,7 @@ export const buildComandaPath = (view = 'pedidos') => COMANDA_PATHS[view] || COM
 
 export const getLandingPath = (role) => {
   if (role === INTERNAL_ROLES.OPERATOR) return COMANDA_PATHS.pedidos;
-  if (role === INTERNAL_ROLES.BRANCH_ADMIN) return buildManagerPath('tienda', 'sucursal');
+  if (role === INTERNAL_ROLES.BRANCH_ADMIN) return buildManagerPath('sucursal', 'tienda');
   return buildManagerPath('inicio', 'resumen');
 };
 
@@ -206,7 +206,7 @@ export const getLegacyViewPath = (view = '', role = '') => {
   const id = String(view || '').trim();
   if (id === 'tienda_virtual') {
     return role === INTERNAL_ROLES.BRANCH_ADMIN
-      ? buildManagerPath('tienda', 'sucursal')
+      ? buildManagerPath('sucursal', 'tienda')
       : buildManagerPath('inicio', 'tienda');
   }
   if (id === 'home' && role === INTERNAL_ROLES.OPERATOR) return COMANDA_PATHS.pedidos;

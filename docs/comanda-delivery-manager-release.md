@@ -22,11 +22,11 @@ movida a su nuevo lugar con los mismos datos, permisos y acciones.
 | /operacion/sucursales, /operacion/ruta | Sucursales y entrega, Ruta San Martín | admin |
 | /reportes/rendimiento | Rendimiento, historial y trazabilidad | admin |
 | /configuracion/usuarios | Usuarios, Acceso de Cocina, Preparadores y Entregadores | admin |
-| /tienda/sucursal | Tienda de la sucursal | branch_admin |
+| /sucursal/tienda | Tienda de la sucursal | branch_admin |
 | cocina.sanmartinsr.com | Comanda en modo Cocina, con el mismo inicio de sesión | kitchen |
 | tienda., driver., crm. | Sin cambios | |
 
-Página inicial por rol: admin abre `/inicio/resumen`; branch_admin abre `/tienda/sucursal`, igual que antes entraba
+Página inicial por rol: admin abre `/inicio/resumen`; branch_admin abre `/sucursal/tienda`, igual que antes entraba
 a Tienda Virtual; operator abre `/comanda`.
 
 Una dirección que el rol no puede usar lo lleva a su página inicial. Por ejemplo,

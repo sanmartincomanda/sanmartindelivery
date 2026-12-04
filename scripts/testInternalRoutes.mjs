@@ -19,7 +19,7 @@ const check = (fn) => {
 
 // Landing page per role.
 check(() => assert.equal(getLandingPath('admin'), '/inicio/resumen'));
-check(() => assert.equal(getLandingPath('branch_admin'), '/tienda/sucursal'));
+check(() => assert.equal(getLandingPath('branch_admin'), '/sucursal/tienda'));
 check(() => assert.equal(getLandingPath('operator'), '/comanda'));
 
 // "/" redirects to the landing page and already resolves to its screen.
@@ -48,7 +48,7 @@ check(() => assert.equal(resolveInternalRoute('/comanda', 'kitchen').app, 'none'
 check(() => assert.equal(resolveInternalRoute('/comanda', '').app, 'none'));
 
 // Operators never open Delivery Manager: any other address goes to Comanda.
-for (const path of ['/inicio/resumen', '/catalogo/productos', '/configuracion/usuarios', '/tienda/sucursal']) {
+for (const path of ['/inicio/resumen', '/catalogo/productos', '/configuracion/usuarios', '/sucursal/tienda']) {
   check(() => {
     const route = resolveInternalRoute(path, 'operator');
     assert.equal(route.app, 'comanda');
@@ -58,8 +58,8 @@ for (const path of ['/inicio/resumen', '/catalogo/productos', '/configuracion/us
 
 // Role visibility is the same as AdminTV.
 const toolIds = (role) => getManagerGroupsForRole(role).flatMap((group) => group.tools.map((tool) => `${group.id}/${tool.id}`));
-check(() => assert.deepEqual(toolIds('branch_admin'), ['inicio/resumen', 'tienda/sucursal']));
-check(() => assert.ok(!toolIds('admin').includes('tienda/sucursal')));
+check(() => assert.deepEqual(toolIds('branch_admin'), ['inicio/resumen', 'sucursal/tienda']));
+check(() => assert.ok(!toolIds('admin').includes('sucursal/tienda')));
 check(() => assert.equal(getManagerGroupsForRole('operator').length, 0));
 check(() => assert.equal(getManagerGroupsForRole('kitchen').length, 0));
 check(() => {
@@ -73,6 +73,13 @@ check(() => {
   for (const view of ['home', 'catalogo', 'clientes', 'tienda_virtual', 'marketing', 'beneficios', 'reportes', 'configuracion']) {
     assert.ok(legacy.has(view), view);
   }
+});
+
+// No address collides with static folders, store branches or legal pages.
+check(() => {
+  const reserved = new Set(['tienda', 'crm', 'assets', 'granada', 'nindiri', 'masaya', 'privacidad', 'eliminar-cuenta', 'release.json', '.netlify']);
+  for (const group of MANAGER_GROUPS) assert.ok(!reserved.has(group.id), group.id);
+  assert.ok(!reserved.has('comanda'));
 });
 
 // Each admin tool resolves to itself; a branch admin cannot open admin tools.
@@ -108,7 +115,7 @@ const legacyExpectations = {
     marketing: '/marketing/promociones', beneficios: '/fidelizacion/gold', reportes: '/reportes/rendimiento',
     configuracion: '/configuracion/usuarios',
   },
-  branch_admin: { home: '/inicio/resumen', lista: '/comanda', cocina: '/comanda/cocina', tienda_virtual: '/tienda/sucursal' },
+  branch_admin: { home: '/inicio/resumen', lista: '/comanda', cocina: '/comanda/cocina', tienda_virtual: '/sucursal/tienda' },
   operator: { home: '/comanda', lista: '/comanda', cocina: '/comanda/cocina', ingreso: '/comanda/nuevo' },
 };
 for (const [role, views] of Object.entries(legacyExpectations)) {
