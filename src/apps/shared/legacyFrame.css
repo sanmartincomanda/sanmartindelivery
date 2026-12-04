@@ -1,0 +1,62 @@
+/*
+ * Existing AdminTV screens inside the new frames. `.merchant-admin-shell`
+ * provides the variables and resets those screens expect; here it only
+ * stops being the old two-column layout.
+ */
+.sm-app .merchant-admin-shell--embedded {
+  /* Values of src/index.css that the new theme redefines inside .sm-app */
+  --sm-blue-deep: #0c4b85;
+  --sm-blue: #1d74c7;
+  --sm-blue-bright: #5caaf4;
+  --sm-blue-soft: #edf6ff;
+  --sm-red: #dc2626;
+  --sm-gold: #d1ac3f;
+  --sm-text: #102846;
+  --sm-text-soft: #466e98;
+
+  display: block;
+  min-height: 0;
+  grid-template-columns: none;
+  background: transparent;
+  font-size: 1rem;
+  line-height: normal;
+  font-variant-numeric: normal;
+  -webkit-font-smoothing: auto;
+}
+
+.sm-app .merchant-admin-shell--embedded .merchant-content {
+  padding: clamp(14px, 2vw, 26px);
+}
+
+@media (max-width: 760px) {
+  .sm-app[data-app="comanda"] .merchant-admin-shell--embedded .merchant-content {
+    padding: 12px 10px calc(86px + env(safe-area-inset-bottom));
+  }
+}
+
+.sm-screen-loading,
+.sm-screen-error {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 48px 16px;
+  color: #3d4f63;
+  font: 600 15px/1.4 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  text-align: center;
+}
+
+.sm-screen-error strong {
+  color: #0f2236;
+  font-size: 17px;
+}
+
+.sm-screen-error button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid #0044c5;
+  border-radius: 6px;
+  background: #0044c5;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}

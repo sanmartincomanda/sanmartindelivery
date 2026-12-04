@@ -82,17 +82,19 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sm-app *,
-.sm-app *::before,
-.sm-app *::after {
+.sm-app *:not(:where(.merchant-admin-shell--embedded *)),
+.sm-app *:not(:where(.merchant-admin-shell--embedded *))::before,
+.sm-app *:not(:where(.merchant-admin-shell--embedded *))::after {
   box-sizing: inherit;
 }
 
-.sm-app :where(h1, h2, h3, h4, p) {
+/* Existing AdminTV screens mounted inside the new frames keep their own
+   element styles (see shared/legacyFrame.css). */
+.sm-app :where(h1, h2, h3, h4, p):not(:where(.merchant-admin-shell--embedded *)) {
   margin: 0;
 }
 
-.sm-app :where(button, input, select, textarea) {
+.sm-app :where(button, input, select, textarea):not(:where(.merchant-admin-shell--embedded *)) {
   font: inherit;
   color: inherit;
 }

@@ -21,6 +21,7 @@ export default function ManagerShell({
   activeToolId,
   onNavigate,
   comandaHref = '/comanda',
+  onOpenComanda,
   scopeControl,
   username = '',
   role = 'admin',
@@ -60,7 +61,15 @@ export default function ManagerShell({
         </nav>
 
         <div className="dm-sidebar__foot">
-          <a className="dm-open-comanda" href={comandaHref}>
+          <a
+            className="dm-open-comanda"
+            href={comandaHref}
+            onClick={(event) => {
+              if (!onOpenComanda || event.metaKey || event.ctrlKey || event.shiftKey) return;
+              event.preventDefault();
+              onOpenComanda();
+            }}
+          >
             <Icon name="orders" />
             <span>Abrir Comanda</span>
             <Icon name="external" size={16} />
