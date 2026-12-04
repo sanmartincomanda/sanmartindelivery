@@ -353,9 +353,34 @@ try {
   await allow('admin reads displays', clientGet(clientRef(adminDb, 'goldDisplays')));
   await deny('admin reads token hashes', clientGet(clientRef(adminDb, 'goldInvoiceTokens')));
   await deny('admin reads limits', clientGet(clientRef(adminDb, 'goldInvoiceLimits')));
-  for (const path of ['goldInvoiceSettings/enabled', `goldInvoices/${rulesInvoice.invoiceId}/status`, 'goldEarnRegistry/inv_x/state', 'goldDisplays/granada_caja3/updatedAt']) {
+  for (const path of [`goldInvoices/${rulesInvoice.invoiceId}/status`, 'goldEarnRegistry/inv_x/state', 'goldDisplays/granada_caja3/updatedAt']) {
     await deny(`admin writes ${path} from the browser`, clientSet(clientRef(adminDb, path), 'x'));
   }
+
+  // The owner approved that only an admin turns the program on or off from Delivery Manager.
+  await allow('admin turns the program on', clientUpdate(clientRef(adminDb, 'goldInvoiceSettings'), {
+    enabled: true,
+    activationAt: Date.UTC(2027, 0, 1, 6),
+    'scope/granada/3': true,
+    'expiry/enabled': false,
+    updatedAt: Date.now(),
+    updatedBy: 'admin1',
+  }));
+  await allow('admin turns the program off', clientSet(clientRef(adminDb, 'goldInvoiceSettings/enabled'), false));
+  await allow('admin changes the QR validity', clientSet(clientRef(adminDb, 'goldInvoiceSettings/qrValidityHours'), 24));
+  await deny('admin writes a non-boolean switch', clientSet(clientRef(adminDb, 'goldInvoiceSettings/enabled'), 'x'));
+  await deny('admin sets a QR validity over 72 h', clientSet(clientRef(adminDb, 'goldInvoiceSettings/qrValidityHours'), 500));
+  await deny('admin sets zero claims per day', clientSet(clientRef(adminDb, 'goldInvoiceSettings/maxClaimsPerAccountPerDay'), 0));
+  await deny('admin changes the formula version', clientSet(clientRef(adminDb, 'goldInvoiceSettings/formulaVersion'), 3));
+  await deny('admin adds an unknown setting', clientSet(clientRef(adminDb, 'goldInvoiceSettings/bonus'), 100));
+  await deny('admin adds an unknown expiry setting', clientSet(clientRef(adminDb, 'goldInvoiceSettings/expiry/bonus'), 1));
+  await deny('admin writes a non-boolean till', clientSet(clientRef(adminDb, 'goldInvoiceSettings/scope/granada/3'), 'yes'));
+  await deny('admin signs as someone else', clientSet(clientRef(adminDb, 'goldInvoiceSettings/updatedBy'), 'other'));
+  await deny('client turns the program on', clientSet(clientRef(c1, 'goldInvoiceSettings/enabled'), true));
+  await deny('display turns the program on', clientSet(clientRef(disp, 'goldInvoiceSettings/enabled'), true));
+  await deny('service turns the program on', clientSet(clientRef(svc, 'goldInvoiceSettings/enabled'), true));
+  // Leave the program off for the function tests that follow.
+  await db.ref('goldInvoiceSettings').set({ enabled: false });
 
   await allow('display reads its own display', clientGet(clientRef(disp, 'goldDisplays/granada_caja3')));
   await deny('display reads another display', clientGet(clientRef(disp, 'goldDisplays/masaya_caja1')));

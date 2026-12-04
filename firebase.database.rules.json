@@ -439,7 +439,65 @@
     },
     "goldInvoiceSettings": {
       ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
-      ".write": false
+      ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
+      "enabled": {
+        ".validate": "newData.isBoolean()"
+      },
+      "formulaVersion": {
+        ".validate": "newData.isNumber() && newData.val() == 2"
+      },
+      "activationAt": {
+        ".validate": "newData.isNumber() && newData.val() >= 0"
+      },
+      "qrValidityHours": {
+        ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 72"
+      },
+      "maxClaimsPerAccountPerDay": {
+        ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100"
+      },
+      "maxFailedAttemptsPerInvoice": {
+        ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 20"
+      },
+      "previewLimitPerHour": {
+        ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000"
+      },
+      "maxConnectorStalenessMinutes": {
+        ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 120"
+      },
+      "scope": {
+        "$branchId": {
+          ".validate": "$branchId.matches(/^[a-z0-9_-]{1,32}$/)",
+          "$tillId": {
+            ".validate": "$tillId.matches(/^[a-z0-9_-]{1,16}$/) && newData.isBoolean()"
+          }
+        }
+      },
+      "expiry": {
+        "enabled": {
+          ".validate": "newData.isBoolean()"
+        },
+        "inactivityMonths": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 24"
+        },
+        "monthlyPoints": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10000"
+        },
+        "warningDays": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 60"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "updatedAt": {
+        ".validate": "newData.isNumber() && newData.val() <= now + 300000"
+      },
+      "updatedBy": {
+        ".validate": "newData.isString() && newData.val() == auth.uid"
+      },
+      "$other": {
+        ".validate": false
+      }
     },
     "goldInvoices": {
       ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
