@@ -1,0 +1,10 @@
+{
+  "database": { "rules": "firebase.database.rules.json" },
+  "emulators": {
+    "database": { "port": 19350 },
+    "ui": { "enabled": false },
+    "hub": { "port": 19351 },
+    "logging": { "port": 19352 },
+    "singleProjectMode": true
+  }
+}

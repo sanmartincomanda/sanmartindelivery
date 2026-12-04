@@ -10,6 +10,13 @@ import {
   update,
 } from 'firebase/database';
 import { database } from '../firebase.js';
+import {
+  calculateEarnedRewardPoints,
+  DEFAULT_STORE_REWARD_SETTINGS,
+  normalizeStoreRewardSettings,
+} from './storeRewardFormula.js';
+
+export { calculateEarnedRewardPoints, DEFAULT_STORE_REWARD_SETTINGS, normalizeStoreRewardSettings };
 
 export const STORE_REWARD_SETTINGS_PATH = 'storeRewardSettings';
 export const STORE_REWARDS_PATH = 'storeRewards';
@@ -48,15 +55,6 @@ export const STORE_REWARD_TRANSACTION_TYPES = {
   ADJUSTED: 'adjusted',
 };
 
-export const DEFAULT_STORE_REWARD_SETTINGS = {
-  enabled: true,
-  programName: 'Miembro Gold San Martin Granada',
-  pointsPerAmount: 1,
-  amountPerPoint: 10,
-  pointsExpirationMonths: 6,
-  updatedAt: 0,
-};
-
 const DEFAULT_REWARD_ACCOUNT = {
   customerId: '',
   pointsBalance: 0,
@@ -82,6 +80,8 @@ const REWARD_SEED_PRODUCT_CODES = {
 
 const roundMoney = (value) => Number(Number(value || 0).toFixed(2));
 const roundPoints = (value) => Math.max(0, Math.trunc(Number(value || 0)));
+// Balances can be negative after an annulment or a return (Miembro Gold, decision 6).
+const roundSignedPoints = (value) => Math.trunc(Number(value || 0)) || 0;
 const roundPercent = (value) => Number(Number(value || 0).toFixed(2));
 
 const sanitizeRewardId = (value = '') =>
@@ -124,35 +124,6 @@ export const getStoreRewardKey = (rewardId) => sanitizeRewardId(rewardId).replac
 
 export const getStoreRewardTransactionKey = (value) => sanitizeTransactionKey(value);
 
-export const normalizeStoreRewardSettings = (settings = {}, fallback = {}) => {
-  const source = settings || {};
-  const backup = fallback || {};
-
-  return {
-    enabled: normalizeBool(source.enabled, backup.enabled ?? DEFAULT_STORE_REWARD_SETTINGS.enabled),
-    programName:
-      String(source.programName ?? backup.programName ?? DEFAULT_STORE_REWARD_SETTINGS.programName).trim() ||
-      DEFAULT_STORE_REWARD_SETTINGS.programName,
-    pointsPerAmount: Math.max(
-      1,
-      roundPoints(source.pointsPerAmount ?? backup.pointsPerAmount ?? DEFAULT_STORE_REWARD_SETTINGS.pointsPerAmount)
-    ),
-    amountPerPoint: Math.max(
-      1,
-      roundMoney(source.amountPerPoint ?? backup.amountPerPoint ?? DEFAULT_STORE_REWARD_SETTINGS.amountPerPoint)
-    ),
-    pointsExpirationMonths: Math.max(
-      0,
-      roundPoints(
-        source.pointsExpirationMonths ??
-          backup.pointsExpirationMonths ??
-          DEFAULT_STORE_REWARD_SETTINGS.pointsExpirationMonths
-      )
-    ),
-    updatedAt: normalizeRewardTimestamp(source.updatedAt, backup.updatedAt),
-  };
-};
-
 export const calculateStoreRewardRequiredSpend = (pointsRequired, settings = DEFAULT_STORE_REWARD_SETTINGS) => {
   const normalizedSettings = normalizeStoreRewardSettings(settings);
   const safePoints = Math.max(0, roundPoints(pointsRequired));
@@ -171,19 +142,6 @@ export const calculateStoreRewardWeightPercent = (reward = {}, settings = DEFAUL
   }
 
   return roundPercent((roundMoney(reward?.internalCost || 0) / requiredSpend) * 100);
-};
-
-export const calculateEarnedRewardPoints = (amount, settings = DEFAULT_STORE_REWARD_SETTINGS) => {
-  const normalizedSettings = normalizeStoreRewardSettings(settings);
-  const safeAmount = Math.max(0, roundMoney(amount));
-  if (safeAmount <= 0) {
-    return 0;
-  }
-
-  return Math.max(
-    0,
-    Math.floor((safeAmount / normalizedSettings.amountPerPoint) * normalizedSettings.pointsPerAmount)
-  );
 };
 
 export const normalizeStoreRewardItem = (item = {}, rewardId = '', index = 0) => {
@@ -247,7 +205,7 @@ export const normalizeStoreRewardAccount = (account = {}, customerId = '') => {
 
   return {
     customerId: String(source.customerId || customerId || '').trim(),
-    pointsBalance: Math.max(0, roundPoints(source.pointsBalance || 0)),
+    pointsBalance: roundSignedPoints(source.pointsBalance),
     lifetimePointsEarned: Math.max(0, roundPoints(source.lifetimePointsEarned || 0)),
     lifetimePointsRedeemed: Math.max(0, roundPoints(source.lifetimePointsRedeemed || 0)),
     holds: source.holds && typeof source.holds === 'object' ? source.holds : {},
@@ -594,8 +552,8 @@ const createAccountTransactionRecord = ({
   status,
   points: roundPoints(points),
   signedPoints: Number(signedPoints || 0),
-  balanceBefore: roundPoints(balanceBefore),
-  balanceAfter: roundPoints(balanceAfter),
+  balanceBefore: roundSignedPoints(balanceBefore),
+  balanceAfter: roundSignedPoints(balanceAfter),
   note: String(note || '').trim(),
   rewardSnapshot: rewardSnapshot || null,
   createdAt: Date.now(),
@@ -1086,7 +1044,8 @@ export async function reverseStoreRewardEarnedPoints({
 
     reversedPoints = roundPoints(earnedRecord.points || 0);
     balanceBefore = account.pointsBalance;
-    balanceAfter = Math.max(0, balanceBefore - reversedPoints);
+    // Same as before for a positive balance; never raises one that is already negative.
+    balanceAfter = Math.min(balanceBefore, Math.max(0, balanceBefore - reversedPoints));
     const nextEarnedOrders = { ...(account.earnedOrderPoints || {}) };
     delete nextEarnedOrders[cleanOrderKey];
 
@@ -1348,10 +1307,11 @@ export async function adjustStoreRewardPoints({
 
   const transactionResult = await runTransaction(accountRef, (currentValue) => {
     const account = normalizeStoreRewardAccount(currentValue, cleanUserKey);
-    balanceBefore = Math.max(0, roundPoints(account.pointsBalance || 0));
+    balanceBefore = account.pointsBalance;
     balanceAfter = balanceBefore + delta;
 
-    if (balanceAfter < 0) {
+    // A deduction still cannot leave the balance negative; an addition may reduce a negative balance.
+    if (balanceAfter < 0 && delta < 0) {
       failureCode = 'INSUFFICIENT_BALANCE';
       return;
     }

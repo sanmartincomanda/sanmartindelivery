@@ -322,6 +322,8 @@ El QR es una dirección HTTPS, `https://tienda.sanmartinsr.com/gold/factura#t={t
 
 ## 6. QR, seguridad y un solo reclamo
 
+> **Actualizado por la sección 13b.** Donde este texto difiere de las decisiones del dueño, valen las de 13b: el QR vale 24 horas, el saldo puede quedar negativo tras una anulación o devolución, no hay ventana de reconexión, y la base de puntos es la fórmula 2 (subtotal después de descuentos, sin IVA, servicios ni envío).
+
 **Token.**
 
 - 16 bytes aleatorios de `crypto.randomBytes`, en base64url (22 caracteres).
@@ -386,6 +388,8 @@ Este es el único cambio al flujo online. Se prueba con las 20 pruebas actuales 
 ---
 
 ## 8. Anulaciones, devoluciones y auditoría
+
+> **Actualizado por la sección 13b.** Donde este texto difiere de las decisiones del dueño, valen las de 13b: el QR vale 24 horas, el saldo puede quedar negativo tras una anulación o devolución, no hay ventana de reconexión, y la base de puntos es la fórmula 2 (subtotal después de descuentos, sin IVA, servicios ni envío).
 
 - **Anulada antes del reclamo** (`status` pasa a -1). Queda `voided`: el token deja de servir y el monitor la retira.
 - **Anulada después de acreditar.** Se agrega el movimiento `reversed_inv_{invoiceId}`, con su propia llave. El movimiento original **no se borra**: a diferencia del flujo online, no se elimina `earnedOrderPoints`.
@@ -575,15 +579,37 @@ Respuestas a las 16 decisiones de la sección 13. Todas las propuestas y confirm
 
 ---
 
-## 15. Orden de implementación propuesto
+## 15. Orden de implementación
 
-1. Verificar V1 a V13 en Granada y crear el usuario de solo lectura.
-2. Modelo de datos, reglas (probadas en el emulador), `goldInvoiceSettings` apagado y `formulaVersion`.
-3. Conector en modo sombra y lista de facturas en el administrador, solo lectura. Comparar con SICAR durante una semana.
-4. Función `gold-invoice` (vista previa y reclamo) y páginas de reclamo en la tienda, con las pruebas de concurrencia y fallos parciales.
-5. Monitor de caja, cuentas `gold_display` y cola. Piloto interno.
-6. Deduplicación online/presencial en `storeRewardsSync`, anulaciones y ajustes.
-7. Nuevo diseño de Miembro Gold y escáner web. Plugin nativo en una publicación posterior, si se aprueba.
-8. Activación por caja y métricas.
+### Hecho: primera etapa, sin depender de SICAR (4 de diciembre de 2026)
+
+Todo local y apagado. No se publicó nada, no se desplegaron reglas y no se tocó SICAR ni datos reales.
+
+- **Fórmula y cálculos** (`src/services/goldInvoiceCore.js`, sin Firebase):
+  - fórmula 2: monto elegible a partir de las líneas que entregará el conector (sin servicios ni envío, después de descuentos y sin IVA; el descuento de la factura se reparte por monto);
+  - los puntos usan la misma fórmula que los pedidos online, ahora en `src/services/storeRewardFormula.js` (`storeRewards.js` la reexporta sin cambios);
+  - devoluciones parciales y anulaciones: se descuenta solo la diferencia, una vez por documento;
+  - vencimiento: desde la última ganancia o la activación, 100 por mes después de 3 meses, se detiene en 0, no toca reservados, aviso una semana antes.
+- **Datos y reglas** (`firebase.database.rules.json`): `goldInvoiceSettings` (nace apagado), `goldInvoices`, `goldInvoiceTokens`, `goldEarnRegistry`, `goldConnectorState`, `goldDisplays` y `goldInvoiceLimits`. Los clientes no leen ni escriben nada de esto; el administrador lee; la pantalla de caja lee solo su propio nodo; todo se escribe con el Admin SDK.
+- **Función `gold-invoice`** (`netlify/functions/gold-invoice.mjs` y `_shared/goldInvoiceLedger.mjs`):
+  - `preview` sin sesión y `claim` con la cuenta de la tienda;
+  - apagada responde "Programa no disponible";
+  - un solo movimiento aunque haya reintentos, cortes o escaneos simultáneos;
+  - límites por IP (como hash), por cuenta y por factura;
+  - en una factura a Público en general, el reclamo solo deja anotado `sicarCustomerUpdate: 'pending'`: no escribe en SICAR.
+  - Ayudas para el conector: anulación (`voidGoldInvoice`), devolución parcial (`applyGoldInvoiceReturn`) y reparación de reclamos cortados (`repairStaleGoldClaims`).
+- **Saldo negativo en el código actual** (`src/services/storeRewards.js`): el saldo ya no se recorta a 0 al leerlo; una anulación online nunca borra un saldo negativo; un ajuste manual positivo puede reducirlo. Con los datos de hoy no cambia nada, porque ningún saldo es negativo.
+- **Pruebas:** `npm run test:gold-invoice` con el emulador (`firebase.gold-invoice-test.json`, puertos 19350 a 19352).
+
+### Pendiente
+
+1. **Diagnóstico de Granada** (informe de `sicarGoldDiagnostico.mjs`) y usuario de solo lectura en la PC de SICAR.
+2. **Conector** en el integrador: detectar facturas, generar el token, pasar las líneas a la fórmula 2, revisar anulaciones y devoluciones y llamar a las ayudas de arriba. Modo sombra en diciembre. Hay que decidir cómo escribe en Firebase: el integrador hoy usa una cuenta de servicio con el SDK del navegador, y estas reglas solo permiten el Admin SDK.
+3. **Pantalla de caja**: cuentas `gold_display`, cola y lista de tickets con doble clic.
+4. **Cambio del cliente en SICAR** para facturas a Público en general, después del diagnóstico y con el visto bueno del contador.
+5. **Pedidos online** en `storeRewardsSync`: pasar a la fórmula 2 desde la activación, permitir saldo negativo en anulaciones y consultar `goldEarnRegistry` para no sumar dos veces.
+6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso.
+7. **Pantallas**: membresía, reclamo, movimientos y "Cómo funciona" en la tienda; Puntos por factura en Delivery Manager; escáner en la app.
+8. **Activación** por caja y métricas.
 
 **No se considera terminado** hasta demostrar en el piloto un QR automático por factura y una acreditación única, sin ningún botón del cajero.
