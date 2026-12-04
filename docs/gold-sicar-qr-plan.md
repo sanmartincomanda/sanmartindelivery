@@ -1,0 +1,550 @@
+# Miembro Gold con facturas SICAR y QR automático: auditoría y arquitectura
+
+Estado: **propuesta para aprobación**. Esta rama (`feature/gold-sicar-qr`) agrega:
+
+- este documento;
+- una vista previa con datos simulados (`/preview-gold.html`, solo con `npm run dev`).
+
+No cambia la tienda, las reglas, el integrador ni ningún saldo. La función nueva no existe todavía y, cuando exista, nace **desactivada**.
+
+**Base revisada:** `revision/main-propuesto` (3f6862c), que es `origin/main` 5034f79 (verificado con `git ls-remote` el 2026-12-04) más los cambios de seguridad y el diseño de Comanda.
+
+La guía de trabajo que mencionás como adjunta **no llegó** ni está en el repositorio. Este documento usa `AGENTS.md`, `docs/` y el código.
+
+Las referencias `archivo:línea` señalan la evidencia. Lo que el repositorio no demuestra está en la sección 1.6, **"A verificar en la PC de SICAR"**, con la consulta de solo lectura que hay que correr. Nada de esa lista se da por cierto en el diseño.
+
+---
+
+## 1. Auditoría: lo que existe hoy
+
+### 1.1 Miembro Gold
+
+**Nodos de Firebase** (`src/services/storeRewards.js:14-18`):
+
+| Nodo | Qué guarda |
+|---|---|
+| `storeRewardSettings` | Configuración del programa |
+| `storeRewards` | Catálogo de premios |
+| `storeRewardAccounts/{uid}` | Saldo, reservas (`holds`) y recibos de idempotencia |
+| `storeRewardTransactions/{uid}/{txId}` | Movimientos |
+| `storeOrderRewardRedemptions` | Canjes por pedido |
+
+**Fórmula vigente.** `calculateEarnedRewardPoints` (`storeRewards.js:176-187`) calcula:
+
+> puntos = piso(monto ÷ `amountPerPoint` × `pointsPerAmount`)
+
+- Valores por defecto: `amountPerPoint` 10 y `pointsPerAmount` 1 (`storeRewards.js:51-58`). Con esos valores, C$10 equivalen a 1 punto, pero la equivalencia real es la que esté guardada en `storeRewardSettings`.
+- La fórmula **no tiene versión** guardada. Hoy cada movimiento guarda los puntos y, en el pedido, `basedOnTotal`, pero no la fórmula que se aplicó.
+
+**Vencimiento.** `pointsExpirationMonths` existe y se edita en el administrador (`StoreRewardsAdminSection.jsx:804`), pero **ningún código lo aplica**. No hay vencimiento real de puntos, y este diseño no lo introduce (decisión pendiente 9).
+
+**Cómo ganan puntos los pedidos online.** Lo hace el integrador local, en `scripts/storeRewardsSync.mjs:233-245`:
+
+- **Cuándo.** El pedido de tienda (`canal = tienda_virtual`) acredita al pasar a Enviado (desde 2026-09-16) o a Entregado (`storeRewards.js:21-36`). Además, `totalAproximado` tiene que ser `false`, o sea que el total ya lo actualizó SICAR.
+- **Sobre qué monto.** `resolveStoreRewardOrderFinalAmount` (`storeRewards.js:496-514`) usa el total de productos cotizado en SICAR sin el envío (`deriveQuotedProductSubtotal`, `scripts/sicarQuoteSync.mjs:453-465`). Los artículos de regalo van a C$0.
+- **Idempotencia.** Hay una transacción sobre la cuenta con la llave `earnedOrderPoints/{orderKey}` (`storeRewards.js:966-1053`). El movimiento `earned_{orderKey}` se escribe **después**, en una segunda escritura.
+- **Reversión.** Si el pedido se cancela, `reverseStoreRewardEarnedPoints` (`storeRewards.js:1055-1130`) borra esa llave y deja el saldo en 0 como mínimo (`Math.max(0, …)`). Si el cliente ya gastó los puntos, la diferencia se pierde sin aviso.
+
+**Dónde corre.** Las recompensas, la sincronización de clientes y el archivo solo corren en el integrador de **Granada** (`scripts/sicarBridgeServer.mjs:65` y `1073-1092`). Masaya y Nindirí solo cotizan.
+
+**Reservas de canje.** Están documentadas en `docs/gold-reservation-safety.md`: no se devuelven por ausencia, hay recibos idempotentes y existen 20 pruebas en el emulador. Se conservan tal cual.
+
+**Reglas actuales** (`firebase.database.rules.json`):
+
+- **Cuentas y movimientos.** Solo `admin` y `service` escriben saldos. El cliente solo puede crear su cuenta en cero y leer la suya y sus movimientos.
+- **Configuración y premios.** Son de lectura pública y solo admin y service los escriben.
+
+**Lecturas.** La tienda lee la cuenta propia y los últimos 30 movimientos (`storeRewards.js:1289-1322`, con `limitToLast` sobre el índice `createdAt`).
+
+### 1.2 Cuenta y código de cliente
+
+- **Cuenta.** La cuenta de tienda es `storeUsers/{uid}`, con uid de Firebase Auth. Web, Android e iPhone usan la misma cuenta, y el saldo Gold ya es **uno solo**, en `storeRewardAccounts/{uid}`. No hay saldos por plataforma ni por sucursal.
+- **Código.** El código de cliente de tienda es `TV-{últimos 4 del teléfono}{inicial}-{4 del uid}` (`src/services/storeUsers.js:46-54`). Los códigos viejos `TV-WEB` o `TV-1234` se regeneran (`storeUsers.js:54-60`).
+- **Paso a SICAR.** `scripts/sicarClientSync.mjs` copia los clientes de tienda a SICAR, en la tabla `cliente` con `clave` igual al código (`sicarClientSync.mjs:489`). Trae los clientes de SICAR a `clients/sicar_{clave}` (`sicarClientSync.mjs:362-383`).
+- **Esa sincronización tiene límites:**
+  - solo corre en Granada y solo si `enableClientSync` está activo, y el ejemplo de configuración lo trae en `false` (`config/sicar.branch.example.json`);
+  - en Masaya y Nindirí, el SICAR local **no tiene** los códigos TV;
+  - los clientes que nacieron en SICAR, con clave numérica, no tienen cuenta de tienda.
+- **Pedidos online.** Cada pedido guarda `sicarQuote.cliId` y `sicarQuote.clientCode` del cliente SICAR vinculado (`sicarQuoteSync.mjs:1182-1185`).
+
+### 1.3 SICAR: lo que está demostrado en el repositorio
+
+**Instalación.** Cada sucursal tiene su propio MySQL 5.6 local: puerto 3307, base `sicar`, acceso con `mysql.exe` (`sicar.local.example.json`, `docs/SICAR_MULTITIENDA_API.md`).
+
+**Integrador.**
+
+- Usa el usuario `root`, en `sicar.local.example.json`; no hay un usuario de solo lectura.
+- Escucha en `127.0.0.1:3077`, con `apiKey` por sucursal (`sicarBridgeServer.mjs:48-49`).
+- Arranca con una tarea programada al iniciar Windows (`scripts/installSicarIntegratorTask.ps1:41-63`).
+
+**Tablas citadas en la auditoría** (`AUDITORIA_SICAR_INTEGRACION.md:60-66`):
+
+- `articulo`, `venta`, `detallev`, `categoria` y `unidad`;
+- `articuloimagen` con `imagen`;
+- `cliente`, `cotizacion`, `detallecot`, `cotizacionimp`, `detallecotimpuesto`, `usuario`, `vendedor` y `moneda`, que usan los scripts.
+
+**Columnas usadas por el código:**
+
+| Tabla | Columnas | Evidencia |
+|---|---|---|
+| `venta` | `ven_id`, `fecha`, `status` | `sicarBridgeServer.mjs:353-362` |
+| `detallev` | `ven_id`, `art_id`, `cantidad`, `unidad`, `importeCon` | `sicarBridgeServer.mjs:371-386` |
+| `articulo` | `art_id`, `clave`, `descripcion`, `status`, `servicio`, `precio1`, `cat_id`, `unidadVenta` | Mismas líneas |
+| `cliente` | `cli_id`, `clave`, `nombre`, `domicilio`, `telefono`, `celular`, `mail`, `rfc`, `status`, `comentario` | `sicarClientSync.mjs:362-383` y `489` |
+| `cotizacion` | `cot_id`, `fecha`, `subtotal`, `descuento`, `total`, `footer`, `folioMovil`, `serieMovil`, `status`, `cli_id`, `usu_id`, `vnd_id`, `mon_id` | `sicarQuoteSync.mjs:1259` y `1640-1680` |
+
+**Estados demostrados** (`AUDITORIA_SICAR_INTEGRACION.md:88-91`):
+
+- `venta.status = 1`: venta vigente.
+- `venta.status = -1`: venta anulada o cancelada.
+- `articulo.servicio = 0`: producto físico.
+
+**Volumen.** Granada tenía 18,778 ventas entre el 18 de marzo y el 18 de junio de 2026, unas 205 por día (`AUDITORIA_SICAR_INTEGRACION.md:76-83`).
+
+**Cotización y venta son tablas distintas.** Las cotizaciones de pedidos online van a `cotizacion` y nunca se escriben en `venta`.
+
+### 1.4 Lo que NO existe hoy
+
+- **Ningún vínculo cotización → venta en el código.** No se sabe qué venta salió de la cotización de un pedido online.
+- **Ninguna lectura de caja, folio o serie de una venta, ni de devoluciones.**
+- **Ningún usuario MySQL de solo lectura.**
+- **Ningún escáner de QR, permiso de cámara ni enlace universal** en Android o iPhone (`capacitor.config.json`, `AndroidManifest.xml`).
+- **Ninguna versión de la fórmula.**
+
+### 1.5 Consecuencias para el diseño
+
+1. Una factura se identifica como `{sucursal}_{instancia}_{ven_id}`. Cada sucursal tiene su propia base, así que `ven_id` se repite entre sucursales. La instancia cubre una reinstalación de SICAR que reinicie la numeración.
+2. **Crítico:** si una venta que salió de un pedido online muestra un QR en el monitor, otra persona podría cobrar puntos que ya ganó el pedido. Hasta comprobar el vínculo (consulta V7), esas ventas no muestran QR y quedan en revisión.
+3. Los códigos TV solo existen en el SICAR de Granada. En Masaya y Nindirí, una factura con cliente no se puede asociar a una cuenta de tienda por código.
+4. La lectura de SICAR tiene que usar un usuario MySQL de **solo lectura**, distinto del `root` de hoy.
+
+### 1.6 A verificar en la PC de SICAR (solo lectura)
+
+Correr en cada sucursal, con `mysql.exe -u root -p -D sicar` o el usuario nuevo de solo lectura. **Solo** consultas `SHOW` y `SELECT`. Guardá el resultado fuera de Git, porque puede traer datos de clientes.
+
+| # | Qué hay que saber | Consulta |
+|---|---|---|
+| V1 | Columnas reales de la venta: caja, folio, serie, cliente, totales, impuestos, descuento, crédito, tipo de documento | `SHOW CREATE TABLE venta;` |
+| V2 | Índices: si `ven_id` es autoincremental y si hay índice por fecha | `SHOW INDEX FROM venta;` |
+| V3 | Qué estados existen además de 1 y -1 (pendiente, apartado, crédito) | `SELECT status, COUNT(*) FROM venta WHERE fecha >= CURDATE() - INTERVAL 60 DAY GROUP BY status;` |
+| V4 | Detalle de línea: impuesto, descuento, importe sin impuesto | `SHOW CREATE TABLE detallev;` |
+| V5 | Tablas de caja, cortes, devoluciones, notas de crédito, abonos o facturas electrónicas | `SHOW TABLES LIKE '%caj%'; SHOW TABLES LIKE '%cort%'; SHOW TABLES LIKE '%dev%'; SHOW TABLES LIKE '%nota%'; SHOW TABLES LIKE '%abon%'; SHOW TABLES LIKE '%fact%';` |
+| V6 | Para cada tabla de V5: cómo se relaciona con `venta` | `SHOW CREATE TABLE <tabla>;` |
+| V7 | Si una cotización convertida deja rastro en la venta o la cotización | `SHOW CREATE TABLE cotizacion;` y buscar `ven_id` en la cotización o `cot_id` en la venta |
+| V8 | Si SICAR modifica una venta después de crearla (anulación tardía, fecha de cancelación) | Comparar V1 con un caso real anulado: `SELECT * FROM venta WHERE status = -1 ORDER BY ven_id DESC LIMIT 3;` |
+| V9 | Cuál es el cliente "Público en general" | `SELECT cli_id, clave, nombre FROM cliente ORDER BY cli_id LIMIT 5;` |
+| V10 | Versión y registro binario (para descartar eventos o binlog) | `SELECT @@version, @@log_bin;` |
+| V11 | Si hay triggers que podrían cambiar el comportamiento | `SHOW TRIGGERS;` |
+| V12 | Si hay varias cajas por base y cómo se numeran los folios por caja o por período | Depende de V1 y V5 |
+| V13 | Ritmo real por caja en hora pico, para dimensionar la cola | `SELECT DATE_FORMAT(fecha,'%Y-%m-%d %H'), COUNT(*) FROM venta WHERE fecha >= CURDATE() - INTERVAL 7 DAY GROUP BY 1 ORDER BY 2 DESC LIMIT 10;` |
+
+Si V5 no muestra devoluciones parciales, las devoluciones solo se pueden reflejar con ajustes manuales (sección 8). Si V7 no muestra un vínculo, la regla de la sección 7 queda en "revisión" para las ventas de clientes con pedido online del día.
+
+---
+
+## 2. Una sola membresía
+
+**La cuenta.** La membresía **es** la cuenta actual: `storeUsers/{uid}` más `storeRewardAccounts/{uid}`. No se crea otro programa, otro saldo ni otra tarjeta. La pantalla muestra:
+
+- nombre (`storeUsers.nombre`);
+- código de cliente existente (`storeUsers.codigo`);
+- puntos disponibles (`pointsBalance`);
+- puntos reservados, solo si hay `holds`;
+- puntos pendientes, solo si hay facturas en revisión a su nombre;
+- premios e historial.
+
+**El código.** El código **identifica pero no autoriza**. Se muestra para que el cliente se lo dé al cajero, si quiere que la factura quede a su nombre. Ningún movimiento se hace con el código: todo reclamo exige sesión iniciada.
+
+**Conciliación, sin fusiones automáticas.** Un reporte de administrador lista los casos y una persona decide:
+
+- cuentas de tienda sin código o con código viejo;
+- códigos TV repetidos;
+- clientes SICAR con el mismo teléfono que una cuenta de tienda;
+- cuentas de tienda sin cliente en SICAR.
+
+Hoy no existe una herramienta para fusionar y este diseño no la crea.
+
+**Sin foto de perfil, sin suscripción paga y sin niveles nuevos.**
+
+---
+
+## 3. Conector local y generación automática
+
+**Dónde corre.** Es un módulo nuevo del integrador existente, `scripts/goldInvoiceConnector.mjs`, cargado por `sicarBridgeServer.mjs`. Lo apagan dos llaves:
+
+- `enableGoldInvoices: false` en el `sicar.local.json` de cada sucursal;
+- `goldInvoiceSettings.enabled` en Firebase, que nace en `false`.
+
+Corre en cada sucursal, no solo en Granada, porque cada una tiene su SICAR.
+
+**Acceso a SICAR.** Usa un usuario MySQL `csm_gold_ro` con `SELECT` solo sobre `venta`, `detallev`, `articulo`, `cliente` y las tablas de caja y devolución que confirme V5. Se crea en cada PC con `CREATE USER … IDENTIFIED BY …` y `GRANT SELECT ON sicar.venta TO …`. MySQL sigue sin exponerse a internet, y no viajan credenciales al navegador ni a Netlify.
+
+**Sin eventos.** MySQL 5.6 no ofrece eventos de cambio sin replicación. Leer el binlog exige privilegios de replicación, así que se usa **sondeo local acotado**:
+
+- **Ventas nuevas,** cada 5 segundos, configurable:
+
+  ```sql
+  SELECT ven_id, fecha, status, … FROM venta
+  WHERE ven_id > :cursor ORDER BY ven_id LIMIT 50
+  ```
+
+  Usa la llave primaria y no lee historial.
+- **Cambios de estado,** cada 60 segundos:
+
+  ```sql
+  SELECT ven_id, status FROM venta WHERE ven_id IN (…)
+  ```
+
+  Solo revisa las facturas abiertas (en cola, mostrándose o reclamables) y las acreditadas dentro de la ventana de anulación (decisión pendiente 6, propuesta de 30 días).
+
+**Cursor persistente.** Se guarda primero en un archivo local, `tmp/gold-invoice-cursor.{sucursal}.json`, y se refleja en `goldConnectorState/{sucursal}` para verlo desde el administrador. Si Firebase no responde, el cursor no avanza más allá de lo que se registró: nada se salta.
+
+**Punto de inicio.** Al activar se guarda `startVenId = MAX(ven_id)` de ese momento, por sucursal. Nunca se generan QR del historial anterior.
+
+**Reconexión.** Al volver, lee todo lo pendiente desde el cursor, sin duplicados, porque `{sucursal}_{instancia}_{ven_id}` es la llave del registro.
+
+- Lo de hace menos de 30 minutos (decisión pendiente 8) entra a la cola.
+- Lo más viejo queda como `missed`: visible en el administrador, sin mostrarse en el monitor. Un administrador puede recuperarlo de forma excepcional.
+
+**Elegibilidad.** Entra a la cola una venta que cumple todo esto:
+
+- `status = 1`;
+- sucursal y caja con monitor activo;
+- monto elegible de al menos lo que da 1 punto;
+- que no venga de un pedido online (sección 7).
+
+Las cotizaciones están en otra tabla y nunca entran. Los estados pendiente, apartado o crédito dependen de V3. Mientras no se confirmen, solo cuenta `status = 1`.
+
+**Monto elegible (propuesta, decisión pendiente 1).** La idea es igualar la regla online, que usa el total de productos pagado sin envío:
+
+```
+SUM(detallev.importeCon) WHERE articulo.servicio = 0
+```
+
+Los descuentos de encabezado se tratan según V1/V4. El conector calcula los puntos con la fórmula vigente y guarda en la factura:
+
+- `eligibleAmount`;
+- el desglose (`amountBasis`);
+- `formulaVersion` y los parámetros (`amountPerPoint`, `pointsPerAmount`).
+
+**Versión de la fórmula.** Se agrega `storeRewardSettings.formulaVersion`, que el administrador actualiza al cambiar la equivalencia. Un cambio posterior **no recalcula** facturas ya registradas ni movimientos anteriores.
+
+---
+
+## 4. Pantalla de caja
+
+**Dónde se configura.** En el administrador: Delivery Manager › Fidelización › Miembro Gold › **Puntos por factura**, o AdminTV si todavía no está separado. Desde ahí se crea un monitor por sucursal y caja, con su cuenta propia.
+
+**La cuenta del monitor** tiene el rol nuevo `gold_display`, con `displayId`. Solo puede:
+
+- leer `goldDisplays/{displayId}`;
+- escribir `goldDisplays/{displayId}/heartbeat`.
+
+No ve pedidos, clientes ni saldos.
+
+**Dirección propuesta:** `admintv.sanmartinsr.com/caja/{displayId}`, en modo kiosco (decisión pendiente 12).
+
+**Contenido en pantalla.** "Escaneá y sumá tus puntos Miembro Gold", con:
+
+- QR grande;
+- referencia de la factura: caja y folio, o `ven_id` mientras V1 no confirme el folio;
+- monto elegible y puntos.
+
+**Nunca** muestra nombre, teléfono, correo ni saldo.
+
+**Sin factura disponible:**
+
+- espera discreta con el logo;
+- estado de conexión: "Conectado" o "Sin conexión con caja desde 10:40";
+- hora de la última sincronización.
+
+No promete detección inmediata.
+
+**Cola por monitor (propuesta, decisión pendiente 3).** El conector agrega cada factura elegible al final de la cola de su caja.
+
+**Estados de una factura:**
+
+| Estado | Significa |
+|---|---|
+| `queued` | Esperando turno |
+| `showing` | En pantalla |
+| `opened` | Alguien abrió el enlace |
+| `claimed` | Puntos acreditados |
+| `expired` | Venció sin reclamarse |
+| `voided` | Anulada en SICAR |
+| `review` | Necesita decisión de una persona |
+| `missed` | Detectada al reconectar, fuera de la ventana; no se mostró |
+
+**Tiempos propuestos:**
+
+- **Tiempo mínimo:** 20 segundos en pantalla.
+- **Con cola:** si hay otra esperando, pasa a la siguiente al cumplir el mínimo.
+- **Sin cola:** se queda hasta 3 minutos y después muestra la espera.
+- **Después de un reclamo:** "Puntos acreditados" durante 4 segundos, y sigue sola.
+- **Varias en espera:** se ve "+2 en espera", y cada factura igual recibe su tiempo mínimo.
+
+Ninguna se salta en silencio.
+
+**Vigencia del QR.** Es independiente del monitor: propuesta de 2 horas, decisión pendiente 2. El cliente que abrió el QR y está iniciando sesión puede terminar aunque la pantalla ya muestre otra venta. Una venta nueva nunca cambia el monto ni el destino de un QR anterior, porque cada token apunta a una sola factura.
+
+---
+
+## 5. Experiencia del cliente y cálculo
+
+**Entradas:**
+
+- "Escanear factura" dentro de Miembro Gold;
+- la cámara normal del teléfono.
+
+El QR es una dirección HTTPS, `https://tienda.sanmartinsr.com/gold/factura#t={token}`, así que funciona sin la app instalada.
+
+**Flujo:**
+
+1. Compra.
+2. QR automático en el monitor.
+3. Escaneo.
+4. Vista de la factura: sucursal, caja, fecha, monto elegible y puntos.
+5. Iniciar sesión, si hace falta. La factura pendiente se conserva en `sessionStorage`, nunca en el historial ni en la URL de vuelta.
+6. "Sumar 124 puntos".
+7. "Puntos acreditados" y el saldo nuevo.
+
+**Abrir no es reclamar.**
+
+- Abrir la dirección, cargar la vista o que un bot genere la vista previa **no consume** el QR.
+- La vista previa es una consulta sin efectos.
+- El reclamo es otra llamada, autenticada, que valida todo en el servidor.
+
+**Cálculo.** No se calcula en el navegador. El servidor acredita exactamente los puntos guardados en la factura al registrarla, que son los que mostró el monitor. Se conserva la regla online tal cual: no cambian sus montos, sus momentos ni su fórmula.
+
+---
+
+## 6. QR, seguridad y un solo reclamo
+
+**Token.**
+
+- 16 bytes aleatorios de `crypto.randomBytes`, en base64url (22 caracteres).
+- Lo genera el conector.
+- En Firebase solo se guarda su **hash** SHA-256, en `goldInvoiceTokens/{hash} → invoiceId`.
+- El token completo solo vive en el QR y en el nodo del monitor que lo muestra.
+
+**Qué viaja en el QR.** No lleva credenciales, montos ni puntos. Va en el fragmento `#`, que el navegador no envía al servidor, así que no aparece en registros de Netlify, analítica ni `Referer`.
+
+**Función nueva `gold-invoice`** (Netlify, Admin SDK, mismo patrón que `first-order-reward.mjs`). Tiene dos acciones:
+
+1. **`preview`.** No exige sesión. Devuelve:
+   - sucursal, caja y fecha;
+   - monto elegible y puntos;
+   - estado;
+   - si es "al portador" o está a nombre de alguien, sin decir de quién.
+
+   No cambia nada, salvo marcar `openedAt` para que el monitor sepa que se abrió. Tiene límite por IP: 30 por hora, con la IP guardada como hash.
+2. **`claim`.** Exige token de Firebase de un usuario con rol `client` y valida:
+   - que el programa esté activo;
+   - que la factura esté reclamable, sin vencer ni anular;
+   - que la última revisión de estado del conector sea reciente;
+   - la identidad del cliente.
+
+**Límites del reclamo:**
+
+- 5 intentos fallidos por token: el token pasa a revisión;
+- 10 reclamos por cuenta por día (propuesta);
+- respuesta genérica para tokens desconocidos.
+
+**Facturas a nombre de alguien.** Si la venta tiene un cliente SICAR distinto de "Público en general" (V9), solo la reclama la cuenta cuyo `storeUsers.codigo` coincide con `cliente.clave`. Si no coincide, responde "Esta factura está a nombre de otro cliente".
+
+**Facturas anónimas.** Se avisa antes de confirmar: "Este QR es al portador: lo puede usar quien lo escanee primero". Para más protección, el cliente puede dar su código al cajero.
+
+**Acreditación atómica e idempotente.** Varios QR, escaneos simultáneos, reintentos o dispositivos distintos dan **un solo movimiento**, con estos pasos:
+
+1. **Ganador único.** Transacción sobre `goldEarnRegistry/{purchaseKey}`. Si ya existe, se responde "ya acreditada" o "ya ganó puntos en línea", sin acreditar otra vez. Si no, se escribe `{ invoiceId, uid, attemptId, state: 'claiming' }`.
+2. **Crédito.** Transacción sobre `storeRewardAccounts/{uid}`, con la llave existente `earnedOrderPoints/inv_{invoiceId}`. Es el mismo mecanismo de idempotencia que usan los pedidos, y el prefijo evita choques con las llaves de pedido.
+3. **Movimiento.** `storeRewardTransactions/{uid}/earned_inv_{invoiceId}`, una llave fija que no se duplica.
+4. **Cierre.** Registro y factura pasan a `claimed`, con el saldo resultante.
+
+Si el proceso se corta entre pasos, el reintento del mismo usuario continúa desde donde quedó. Un reparador (en la función y en el integrador) completa los `claiming` viejos. Nunca reabre una factura para otra persona.
+
+---
+
+## 7. Compras online y presenciales
+
+- **Pedido online:** sigue ganando con su regla actual (sección 1.1).
+- **Llave común:** `purchaseKey`. Es `order_{orderKey}` si la factura está vinculada a un pedido online, o `inv_{invoiceId}` si no.
+
+**Vínculo factura ↔ pedido.**
+
+- Si V7 muestra un vínculo cotización → venta, el vínculo es exacto. Esa venta no muestra QR y queda como `linked_online` con el `orderKey`.
+- Si V7 **no** lo muestra, una venta cuyo `cli_id` es el `sicarQuote.cliId` de un pedido online del mismo día y la misma sucursal pasa a `review`. No muestra QR ni se acredita a ciegas. Las compras normales no se bloquean.
+
+**Online después de presencial.** Antes de acreditar un pedido, `storeRewardsSync` también consulta `goldEarnRegistry/order_{orderKey}`. Si una factura vinculada ya ganó, el pedido queda como `already_earned_in_store`.
+
+Este es el único cambio al flujo online. Se prueba con las 20 pruebas actuales más pruebas nuevas.
+
+**Casos anteriores a la mejora.** El punto de inicio excluye todas las ventas previas. Los pedidos online ya acreditados no se tocan.
+
+---
+
+## 8. Anulaciones, devoluciones y auditoría
+
+- **Anulada antes del reclamo** (`status` pasa a -1). Queda `voided`: el token deja de servir y el monitor la retira.
+- **Anulada después de acreditar.** Se agrega el movimiento `reversed_inv_{invoiceId}`, con su propia llave. El movimiento original **no se borra**: a diferencia del flujo online, no se elimina `earnedOrderPoints`.
+  - Si el saldo alcanza, se descuenta.
+  - Si los puntos ya se gastaron, **no** se crea saldo negativo: queda en `review` con "Anulación con puntos ya usados" (decisión pendiente 6).
+- **Devolución parcial.** Solo si V5 demuestra que SICAR la registra. El ajuste es la diferencia de puntos, con la llave `adj_inv_{invoiceId}_{devId}`, así que no se descuenta dos veces. Si SICAR no la registra, queda el ajuste manual existente (`adjustStoreRewardPoints`) con motivo obligatorio.
+- **Lo que no es anulación:** archivar un pedido, borrar una cotización, perder conexión o vencer el QR.
+- **Auditoría.** Cada factura guarda:
+  - sucursal, instancia, caja, `ven_id` y folio;
+  - fecha SICAR y fecha de detección;
+  - monto elegible, desglose, fórmula y versión, y puntos;
+  - estado e historial de estados;
+  - cliente: uid y clave SICAR;
+  - fechas de muestra, apertura y reclamo;
+  - responsable de los ajustes manuales, con motivo.
+
+  El token completo nunca se guarda.
+- **Métricas en el administrador.** Puntos online y presenciales, facturas reclamadas, pendientes, vencidas, en revisión y reversadas, con filtros por sucursal, caja y fecha.
+
+  Se calculan del rango elegido con consultas por índice de fecha, sin escuchas globales. Muestran la última sincronización de cada conector.
+
+  Recuperar una factura `missed` o vencida es una acción excepcional del administrador, nunca del cajero.
+
+---
+
+## 9. Nuevo diseño de Miembro Gold
+
+La vista previa (`/preview-gold.html`) sigue **solo** la línea visual actual de la tienda:
+
+- tokens de `src/styles/storefrontRetail.css` y `docs/storefront-design-system.md`: azul `#0044c5`, texto `#142c3c` y `#586875`, bordes `#e1e6e9`;
+- dorado sobrio de Gold: `#f8f3e7`, `#614916` y `#73581e`;
+- Space Grotesk;
+- radios de 8 a 12 px, controles de 44 px y foco de 3 px.
+
+**Orden de la pantalla:**
+
+1. Identidad y puntos disponibles, en una membresía compacta.
+2. "Escanear factura" como acción principal.
+3. Progreso real hacia el próximo premio.
+4. Premios disponibles.
+5. Accesos a Mis movimientos, Mis premios y Cómo funciona.
+
+**Cómo se muestra:**
+
+- Reservados y pendientes aparecen solo si existen.
+- El detalle de un movimiento se abre aparte.
+- Sin tarjetas dentro de tarjetas, sin brillos, sin niveles nuevos y sin estadísticas inventadas.
+- Usa los premios reales del catálogo semilla, con saldos simulados.
+- Respeta las zonas seguras y el movimiento reducido.
+
+**Cámara.** Se pide solo al tocar "Escanear factura". Si el permiso se niega, la alternativa es escanear con la cámara normal del teléfono, porque el QR es un enlace.
+
+---
+
+## 10. Firebase: costo estimado
+
+Hay que medirlo en el emulador antes de activar. La estimación usa las ~205 ventas diarias de Granada.
+
+| Parte | Lecturas y escrituras | Estimado por día y sucursal |
+|---|---|---|
+| Conector | 1 registro (~1.2 kB) + 1 índice de token + 3 cambios del monitor por factura; latido cada 30 s | ~0.5 MB de escritura |
+| Monitor | 1 escucha sobre un nodo de ~1 kB | ~0.6 MB de bajada |
+| Reclamo | 1 llamada de vista previa + 1 de reclamo con 4 escrituras pequeñas | Proporcional a los reclamos |
+| Membresía | La de hoy: cuenta propia + 30 movimientos | Sin cambio |
+| Administrador | Facturas del rango elegido, consulta por índice de fecha (~250 kB por día visto) | Solo al abrir la pantalla |
+
+No se agregan escuchas globales, no se lee el historial completo y ninguna pantalla consulta SICAR.
+
+---
+
+## 11. Llave de activación, activación y reversión
+
+**Apagado por defecto en tres lugares:**
+
+- `goldInvoiceSettings.enabled` en `false`;
+- `enableGoldInvoices` en `false` en cada integrador;
+- botón "Escanear factura" oculto mientras la llave remota esté apagada.
+
+Con la llave apagada, la función responde "Programa no disponible".
+
+**Etapas de activación:**
+
+1. **Sombra.** En la caja piloto, el conector detecta y calcula, pero sin tokens ni monitor. Durante una semana se comparan los montos con los reportes de SICAR.
+2. **Piloto interno.** Facturas de prueba autorizadas, cuentas del personal y monitor en una caja.
+3. **Público** en esa caja.
+4. **Resto** de cajas y sucursales.
+
+**Reversión.** Se apaga la llave remota:
+
+- el monitor vuelve a la espera;
+- la función rechaza;
+- el botón se oculta;
+- los movimientos acreditados se conservan;
+- el cursor queda guardado.
+
+**Publicaciones separadas:**
+
+- **Reglas,** con autorización.
+- **Web y funciones,** con `main`.
+- **Integrador,** en cada PC de SICAR. Se reinicia con cotizaciones y archivo inactivos, como dice `gold-reservation-safety.md`.
+- **Apps nativas,** solo si se agrega el escáner dentro de la app; necesita los permisos de cámara.
+
+---
+
+## 12. Pruebas previstas
+
+Todas corren en el emulador o con datos simulados. Las facturas reales solo se usan con autorización. **localhost no garantiza aislamiento de producción.**
+
+| Área | Casos |
+|---|---|
+| Conector | Venta válida, montos límite (justo debajo y arriba de 1 punto), varias cajas, ventas consecutivas, reinicio con cursor, reconexión dentro y fuera de la ventana, `ven_id` repetido entre sucursales, venta anulada antes de mostrarse |
+| Cola y monitor | Ráfaga de 5 ventas, tiempo mínimo, "+N en espera", reclamo mientras se muestra otra, vencimiento, desconexión y vuelta, ningún dato personal en pantalla |
+| QR | Vista previa sin efecto (y vista previa de bots), token desconocido, vencido, anulado, intentos excedidos, sin token en registros |
+| Reclamo | Doble escaneo, 10 reclamos simultáneos del mismo QR, dos cuentas a la vez, reintento tras corte entre registro y crédito, entre crédito y movimiento y entre movimiento y cierre, cliente incorrecto, factura al portador, login desde un QR viejo dentro y fuera de la vigencia |
+| Online + presencial | Pedido acreditado y luego factura vinculada; factura reclamada y luego pedido Enviado; vínculo dudoso en revisión; pedidos anteriores al punto de inicio sin cambios |
+| Anulación y devolución | Anulada antes y después; puntos ya gastados en revisión; devolución parcial repetida sin doble descuento |
+| Existentes | Las 20 de `test:store-reward-reservations`, `test:store-reward-status`, `test:order-traceability`, `build` y los controles de `AGENTS.md` |
+
+---
+
+## 13. Decisiones pendientes
+
+1. **Monto elegible en tienda.** ¿Con IVA y después de descuentos, sin artículos de servicio, igual que online? Depende de V1 y V4.
+2. **Vigencia del QR.** Propuesta: 2 horas. Otra opción: hasta el cierre del día.
+3. **Tiempos del monitor.** Propuesta: 20 segundos mínimo, 3 minutos máximo sin cola y 4 segundos de "Puntos acreditados".
+4. **Facturas de "Público en general".** ¿QR al portador con aviso? ¿Desde qué monto mínimo?
+5. **Factura con cliente sin cuenta de tienda,** o en Masaya o Nindirí sin códigos TV. ¿Revisión, o al portador?
+6. **Anulación con puntos ya gastados.** Propuesta: revisión del administrador. Además: ¿cuánto tiempo se vigilan anulaciones después del reclamo? Propuesta: 30 días.
+7. **Devoluciones parciales.** Automáticas solo si V5 lo permite. Si no, ajuste manual.
+8. **Reconexión.** Propuesta: lo de menos de 30 minutos entra a la cola; lo demás queda como `missed`, recuperable por el administrador.
+9. **Vencimiento de puntos.** Hoy no se aplica aunque esté configurado en 6 meses. ¿Se mantiene así?
+10. **Punto de inicio y piloto.** ¿Qué sucursal y qué caja?
+11. **Usuario MySQL de solo lectura.** ¿Quién lo crea en cada PC de SICAR?
+12. **Monitores.** Equipo, dirección (`admintv…/caja/{id}`) y cuentas de monitor.
+13. **Ventas de pedidos online.** ¿Sin QR (propuesta) o con el mensaje "Tus puntos llegan con tu pedido"?
+14. **Escáner dentro de la app.** ¿Primero solo web (cámara del navegador y cámara normal), o plugin nativo con publicación de Android e iPhone?
+15. **Código de cliente en la membresía.** ¿Solo texto, o también código de barras para el cajero?
+16. **"Puntos pendientes".** ¿Se muestran las facturas en revisión a nombre del cliente?
+
+---
+
+## 14. Riesgos
+
+- **El esquema real de SICAR puede no tener caja, folio, devoluciones o el vínculo con la cotización** (V1, V5 y V7). Sin el vínculo, las ventas de clientes con pedido online del día quedan en revisión.
+- **QR al portador:** quien fotografíe el monitor puede reclamar. Lo mitigan el monitor de cara al cliente, el tiempo corto, las facturas a nombre del cliente y los límites de intentos.
+- **El integrador usa `root` hoy.** El conector nuevo no debe arrancar sin el usuario de solo lectura.
+- **Varias PC.** Cada sucursal necesita su actualización y su reinicio del integrador, y un integrador caído atrasa los QR. El monitor muestra la última sincronización.
+- **Reloj.** El de la PC de SICAR puede estar mal. Por eso vigencias y vencimientos usan la hora del servidor.
+- **Cámara en iPhone.** La cámara de WKWebView dentro de la app necesita una publicación nativa. La primera etapa usa la cámara normal y la web.
+
+---
+
+## 15. Orden de implementación propuesto
+
+1. Verificar V1 a V13 en Granada y crear el usuario de solo lectura.
+2. Modelo de datos, reglas (probadas en el emulador), `goldInvoiceSettings` apagado y `formulaVersion`.
+3. Conector en modo sombra y lista de facturas en el administrador, solo lectura. Comparar con SICAR durante una semana.
+4. Función `gold-invoice` (vista previa y reclamo) y páginas de reclamo en la tienda, con las pruebas de concurrencia y fallos parciales.
+5. Monitor de caja, cuentas `gold_display` y cola. Piloto interno.
+6. Deduplicación online/presencial en `storeRewardsSync`, anulaciones y ajustes.
+7. Nuevo diseño de Miembro Gold y escáner web. Plugin nativo en una publicación posterior, si se aprueba.
+8. Activación por caja y métricas.
+
+**No se considera terminado** hasta demostrar en el piloto un QR automático por factura y una acreditación única, sin ningún botón del cajero.
