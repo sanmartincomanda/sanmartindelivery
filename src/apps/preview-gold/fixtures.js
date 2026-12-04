@@ -276,6 +276,13 @@ export const DISPLAY_TICKETS = {
   ],
 };
 
+// Invoices the preview's "Simular factura nueva" adds, in order.
+export const DISPLAY_NEW_TICKETS = [
+  { ref: '48237', time: '10:52', minute: 652, amount: 'C$540.00', points: 54, status: 'available', validUntil: 'mañana 10:52' },
+  { ref: '48238', time: '10:54', minute: 654, amount: 'C$1,045.00', points: 104, status: 'available', validUntil: 'mañana 10:54' },
+  { ref: '48239', time: '10:55', minute: 655, amount: 'C$228.00', points: 22, status: 'available', validUntil: 'mañana 10:55' },
+];
+
 /*
  * Delivery Manager rows. origin: store or online. sicar: the customer written
  * on the SICAR sale after a claim of a Público en general invoice:
