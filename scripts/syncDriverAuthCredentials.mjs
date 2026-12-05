@@ -1,6 +1,13 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { randomInt } from 'node:crypto';
+
+// Existing Driver accounts keep their password; only new accounts receive a
+// random initial password, printed once. Passwords are never derived from names.
+const PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+const generatePassword = (length = 10) =>
+  Array.from({ length }, () => PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)]).join('');
 
 const PROJECT_ID = 'comanda-digital-ac1ec';
 const DATABASE_URL = 'https://comanda-digital-ac1ec-default-rtdb.firebaseio.com';
@@ -61,15 +68,11 @@ const normalizeDriver = (driver = {}, fallback = {}) => {
     .replace(/\s+/g, ' ')
     .trim();
   const [firstName = code || 'driver'] = name.split(/\s+/).filter(Boolean);
-  const lastName = name.split(/\s+/).filter(Boolean).at(-1) || code || 'driver';
   const savedLoginUsername = String(source.loginUsername ?? backup.loginUsername ?? '').trim().toLowerCase();
   const loginUsername =
     code === 'E-005' && normalizeDriverLoginToken(firstName) === 'michael' && savedLoginUsername === 'harvey005'
       ? 'michael005'
       : savedLoginUsername || `${normalizeDriverLoginToken(firstName) || 'driver'}${getDriverCodeSuffix(code)}`;
-  const loginPassword = `${normalizeDriverLoginToken(lastName) || 'driver'}${
-    getDriverCodeSuffix(loginUsername) || getDriverCodeSuffix(code)
-  }`;
 
   return {
     ...backup,
@@ -84,7 +87,6 @@ const normalizeDriver = (driver = {}, fallback = {}) => {
     active: source.active ?? backup.active ?? true,
     sortOrder: Number(source.sortOrder ?? backup.sortOrder ?? 999),
     loginUsername,
-    loginPassword,
     authUid: String(source.authUid ?? backup.authUid ?? '').trim(),
     createdAt: Number(source.createdAt ?? backup.createdAt ?? Date.now()),
     updatedAt: Number(source.updatedAt ?? backup.updatedAt ?? Date.now()),
@@ -174,7 +176,6 @@ const lookupAccountByEmail = async (email, accessToken) => {
 
 const upsertDriverAuthAccount = async (driver, accessToken) => {
   const email = buildDriverEmail(driver.loginUsername);
-  const password = driver.loginPassword;
   const disabled = driver.active === false;
   const legacyEmail = buildDriverEmail(driver.code);
   let localId = driver.authUid || '';
@@ -202,7 +203,6 @@ const upsertDriverAuthAccount = async (driver, accessToken) => {
         body: {
           localId,
           email,
-          password,
           displayName: driver.name,
           emailVerified: true,
           disableUser: disabled,
@@ -214,8 +214,11 @@ const upsertDriverAuthAccount = async (driver, accessToken) => {
     return {
       uid: updated.localId || localId,
       email: updated.email || email,
+      initialPassword: '',
     };
   }
+
+  const password = generatePassword();
 
   const created = await requestJson(
     `https://identitytoolkit.googleapis.com/v1/projects/${PROJECT_ID}/accounts`,
@@ -236,6 +239,7 @@ const upsertDriverAuthAccount = async (driver, accessToken) => {
   return {
     uid: created.localId,
     email: created.email || email,
+    initialPassword: password,
   };
 };
 
@@ -246,7 +250,7 @@ const patchDatabase = (nodePath, value, accessToken) =>
     body: value,
   });
 
-const verifyDriverSignIn = async (driver) => {
+const verifyDriverSignIn = async (driver, password) => {
   const response = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${WEB_API_KEY}`,
     {
@@ -256,7 +260,7 @@ const verifyDriverSignIn = async (driver) => {
       },
       body: JSON.stringify({
         email: buildDriverEmail(driver.loginUsername),
-        password: driver.loginPassword,
+        password,
         returnSecureToken: true,
       }),
     }
@@ -321,8 +325,12 @@ async function main() {
       accessToken
     );
 
-    await verifyDriverSignIn(driver);
-    console.log(`OK ${driver.code}: ${driver.loginUsername} / ${driver.loginPassword}`);
+    if (authAccount.initialPassword) {
+      await verifyDriverSignIn(driver, authAccount.initialPassword);
+      console.log(`OK ${driver.code}: ${driver.loginUsername} / clave inicial ${authAccount.initialPassword} (anotala; no se vuelve a mostrar)`);
+    } else {
+      console.log(`OK ${driver.code}: ${driver.loginUsername} (clave sin cambios)`);
+    }
   }
 
   console.log('Credenciales Driver sincronizadas correctamente.');

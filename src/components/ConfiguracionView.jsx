@@ -1,4 +1,4 @@
-import React, { startTransition, useEffect, useMemo, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { get, onValue, orderByChild, query, ref, startAt } from 'firebase/database';
 import { database } from '../firebase';
 import KitchenStaffAdminSection from './KitchenStaffAdminSection';
@@ -87,7 +87,7 @@ import {
 } from '../services/storeUsers';
 import {
   DRIVERS_PATH,
-  getDriverLoginPassword,
+  generateDriverPassword,
   getDriverLoginUsername,
   mergeDrivers,
   saveDriver,
@@ -152,6 +152,7 @@ import StoreBranchesAdminSection from './StoreBranchesAdminSection';
 const RouteSanMartinAdminSection = React.lazy(() => import('./RouteSanMartinAdminSection'));
 import FirstOrderRewardAdminSection from './FirstOrderRewardAdminSection';
 import '../styles/storeAdmin2026.css';
+import { isWrongPinError, verifyStaffPin } from '../services/staffSecurity.js';
 import {
   buildDefaultStoreWelcomeCouponCampaign,
   getStoreWelcomeCouponEffectiveStatus,
@@ -162,8 +163,6 @@ import {
   saveStoreWelcomeCouponCampaign,
   subscribeStoreWelcomeCouponCampaign,
 } from '../services/storeWelcomeCoupon';
-
-const COUPONS_PIN = '210397';
 
 const STORE_ADMIN_GROUPS = [
   {
@@ -769,6 +768,8 @@ export default function ConfiguracionView({
   initialSection = '',
   navigationScope = 'all',
   username = '',
+  hideNavigation = false,
+  onSectionChange,
 }) {
   const isStoreMode = mode === 'store';
   const scopedStoreGroups = useMemo(
@@ -889,6 +890,19 @@ export default function ConfiguracionView({
       setSection('sucursales');
     }
   }, [isStoreMode, section]);
+
+  // Delivery Manager keeps the address in sync when a screen links to
+  // another section (for example, the storefront summary shortcuts).
+  const lastReportedSectionRef = useRef(section);
+  useEffect(() => {
+    if (lastReportedSectionRef.current === section) return;
+    lastReportedSectionRef.current = section;
+    if (isStoreMode && hideNavigation && section && section !== initialSection) {
+      onSectionChange?.(section);
+    }
+    // Only a section change made inside this view is reported.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
 
   useEffect(() => {
     if (!isStoreMode || !['resumen', 'catalogo', 'venta_por_cajas', 'categorias', 'recompensas', 'promos_tienda'].includes(section)) {
@@ -1727,16 +1741,20 @@ export default function ConfiguracionView({
     }
   };
 
-  const unlockCoupons = (event) => {
+  const unlockCoupons = async (event) => {
     event.preventDefault();
-    if (couponPin.trim() === COUPONS_PIN) {
+    try {
+      await verifyStaffPin('coupons', couponPin);
       setCouponsUnlocked(true);
       setCouponPin('');
       setMessage('');
-      return;
+    } catch (error) {
+      setMessage(
+        isWrongPinError(error)
+          ? 'PIN incorrecto para entrar a cupones.'
+          : error?.message || 'No se pudo validar el PIN de cupones.'
+      );
     }
-
-    setMessage('PIN incorrecto para entrar a cupones.');
   };
 
   const saveCoupon = async (event) => {
@@ -1984,7 +2002,7 @@ export default function ConfiguracionView({
         sortOrder: driverForm.sortOrder === '' ? drivers.length * 10 : Number(driverForm.sortOrder || 0),
       };
       const loginUsername = getDriverLoginUsername(driverPayload);
-      const loginPassword = getDriverLoginPassword(driverPayload);
+      const loginPassword = driverPayload.authUid ? '' : generateDriverPassword();
       const duplicatedUsername = drivers.find(
         (driver) =>
           driver.code !== driverPayload.code && getDriverLoginUsername(driver) === loginUsername
@@ -2017,7 +2035,11 @@ export default function ConfiguracionView({
         authUid: authAccount.uid,
       });
       setDriverForm(emptyDriver);
-      setMessage(`Entregador guardado. Acceso verificado: ${loginUsername}.`);
+      setMessage(
+        loginPassword
+          ? `Entregador guardado. Usuario: ${loginUsername} · Clave inicial: ${loginPassword}. Anotala ahora: no se vuelve a mostrar.`
+          : `Entregador guardado. Acceso verificado: ${loginUsername}.`
+      );
     } catch (error) {
       console.error('Error guardando entregador:', error);
       setMessage(error?.message || 'No se pudo guardar el entregador.');
@@ -3028,7 +3050,7 @@ export default function ConfiguracionView({
           </div>
         )}
 
-        {isStoreMode && navigationScope === 'all' && (
+        {isStoreMode && !hideNavigation && navigationScope === 'all' && (
           <>
             <nav className="store-admin-primary-nav" aria-label="Modulos de Tienda Virtual">
               {scopedStoreGroups.map((group) => {
@@ -3055,7 +3077,7 @@ export default function ConfiguracionView({
           </>
         )}
 
-        {isStoreMode && activeStoreGroup?.sections.length > 1 && (
+        {isStoreMode && !hideNavigation && activeStoreGroup?.sections.length > 1 && (
           <nav className="store-admin-secondary-nav" aria-label={`Opciones de ${activeStoreGroup.desktopLabel}`}>
             {activeStoreGroup.sections.map((item) => (
               <button
@@ -4030,7 +4052,6 @@ function DriversManager({
       driverForm.code || driverForm.name
         ? {
             username: getDriverLoginUsername(driverForm),
-            password: driverForm.code === 'E-RUTA' ? '' : getDriverLoginPassword(driverForm),
           }
         : null,
     [driverForm]
@@ -4112,7 +4133,7 @@ function DriversManager({
                   Sucursal: {DEFAULT_STORE_BRANCHES[driver.branchId]?.shortName || driver.branchId || 'Granada'}
                 </div>
                 <div style={{ color: '#1e3a8a', marginTop: 6, fontWeight: 800 }}>
-                  Usuario: {getDriverLoginUsername(driver)} | Clave: {getDriverLoginPassword(driver)}
+                  Usuario: {getDriverLoginUsername(driver)}
                 </div>
                 <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <span className={`cfg-badge ${driver.active === false ? 'off' : ''}`}>
@@ -4178,7 +4199,7 @@ function DriversManager({
         >
           <div>1. Crea un codigo nuevo para el entregador o carga uno existente.</div>
           <div>2. Define alias interno, nombre publico y telefono. El sistema genera el usuario automaticamente.</div>
-          <div>3. Usuario: primer nombre del alias + 3 numeros. Clave: apellido del alias + 3 numeros.</div>
+          <div>3. Usuario: primer nombre del alias + 3 numeros. La clave inicial se genera al guardar y se muestra una sola vez.</div>
           <div>4. Ese mismo codigo aparecera luego para asignarlo en Lista de Pedidos.</div>
         </div>
 
@@ -4290,7 +4311,7 @@ function DriversManager({
             }}
           >
             <div>Usuario Driver: {previewDriverCredentials.username}</div>
-            <div>Clave inicial: {previewDriverCredentials.password || 'Asignada al usuario de Ruta San Martin; no se muestra aqui.'}</div>
+            <div>Clave inicial: se genera al guardar y se muestra una sola vez.</div>
           </div>
         )}
         <div style={{ color: '#64748b', fontSize: 13, fontWeight: 700, lineHeight: 1.45 }}>
@@ -7303,7 +7324,7 @@ function UsersManager({
                 Nombre visible: {kitchenUser.displayName || 'Cocina'}
               </div>
               <span className={`cfg-badge ${kitchenUser.hasPassword ? '' : 'off'}`}>
-                {kitchenUser.hasPassword ? 'Con contrasena configurada' : 'Clave temporal: cocina2026'}
+                {kitchenUser.hasPassword ? 'Con contrasena configurada' : 'Sin contrasena configurada'}
               </span>
             </div>
           </div>

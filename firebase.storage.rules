@@ -1,16 +1,27 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // The staffRole claim is set only by the staff-security Netlify function,
+    // after it checks userRoles/{uid} with the Admin SDK. Customers can create
+    // their own accounts, so an email pattern is not proof of staff access.
+    function isStoreAdmin() {
+      return request.auth != null && request.auth.token.get('staffRole', '') == 'admin';
+    }
+
+    function isImageOrDelete() {
+      return request.resource == null
+        || (request.resource.contentType.matches('image/.*')
+          && request.resource.size < 20 * 1024 * 1024);
+    }
+
     match /store/catalog/{allPaths=**} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isStoreAdmin() && isImageOrDelete();
     }
 
     match /store/promotions/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.auth.token.email is string
-        && request.auth.token.email.matches('.*@admin[.]auth[.]sanmartinsr[.]local');
+      allow write: if isStoreAdmin() && isImageOrDelete();
     }
   }
 }

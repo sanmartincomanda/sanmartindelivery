@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { get, onValue, ref, update } from 'firebase/database';
 import { database } from './firebase';
 import { getDriverPublicName } from './services/drivers';
@@ -25,22 +25,26 @@ import {
 } from './services/systemUsers';
 import { CLIENT_DIRECTORY_PATH } from './services/clientDirectory';
 
-import OrderForm from './components/OrderForm';
-import WhaticketClientLinkPanel from './components/WhaticketClientLinkPanel';
-import KitchenView from './components/KitchenView';
-import ListaPedidos from './components/ListaPedidos';
 import { getCarryoverRouteSanMartinOrders } from './services/routeSanMartin';
-import TiendaVirtualView from './components/TiendaVirtualView';
-import TiendaVirtualAdminView from './components/TiendaVirtualAdminView';
-import ConfiguracionView from './components/ConfiguracionView';
-import DriverView from './components/DriverView';
-import BaseDatosView from './components/BaseDatosView';
-import CrmView from './components/CrmView';
-import PrivacyPolicyView from './components/PrivacyPolicyView';
-import AccountDeletionView from './components/AccountDeletionView';
-import MerchantAdminShell from './components/admin/MerchantAdminShell';
-import MerchantAdminHome from './components/admin/MerchantAdminHome';
+import { ComandaApp, ManagerApp } from './apps/InternalApps.jsx';
+import { ScreenBoundary } from './apps/shared/LegacyFrame.jsx';
+import {
+  getLandingPath,
+  getLegacyViewPath,
+  getManagerGroupsForRole,
+  MANAGER_ROLES,
+  resolveInternalRoute,
+} from './apps/internalRoutes.js';
 import './styles/adminMerchant2026.css';
+
+// Each destination loads on demand: Cocina, Driver and the store do not
+// download the administration modules. Comanda and Delivery Manager load
+// their screens in apps/InternalApps.jsx.
+const TiendaVirtualView = lazy(() => import('./components/TiendaVirtualView'));
+const DriverView = lazy(() => import('./components/DriverView'));
+const CrmView = lazy(() => import('./components/CrmView'));
+const PrivacyPolicyView = lazy(() => import('./components/PrivacyPolicyView'));
+const AccountDeletionView = lazy(() => import('./components/AccountDeletionView'));
 
 const Icons = {
   plus: (
@@ -105,12 +109,26 @@ const PUBLIC_HOST_ROUTE_MAP = new Map([
 ]);
 const BRAND_LOGO_PATH = '/tienda/branding/logo-mark.svg';
 const APP_THEME = SAN_MARTIN_THEME;
+// AdminTV kept the open view here; Comanda and Delivery Manager keep it in the
+// address. A saved view is translated once to its new address.
 const ADMIN_VIEW_STORAGE_KEY = 'sanmartin_admin_active_view';
-const ADMIN_SIDEBAR_STORAGE_KEY = 'sanmartin_admin_sidebar_collapsed';
 
-const getInitialAdminView = () => {
-  if (typeof window === 'undefined') return 'home';
-  return window.sessionStorage.getItem(ADMIN_VIEW_STORAGE_KEY) || 'home';
+const getCurrentPathname = () => (typeof window === 'undefined' ? '/' : window.location.pathname || '/');
+const isRootPath = (pathname = '/') => String(pathname || '/').replace(/\/+$/, '') === '';
+
+// Active screen expressed with the AdminTV view ids, so data loading keeps
+// exactly the same conditions as before.
+const getLegacyViewForRoute = (internalRoute) => {
+  if (!internalRoute) return '';
+  if (internalRoute.app === 'comanda') {
+    return { pedidos: 'lista', cocina: 'cocina', nuevo: 'ingreso' }[internalRoute.view] || 'lista';
+  }
+  if (internalRoute.app === 'manager') {
+    if (internalRoute.screen === 'home') return 'home';
+    if (internalRoute.screen === 'customers') return 'clientes';
+    return internalRoute.groupId || '';
+  }
+  return '';
 };
 
 const isStoreHost = (hostname = '') => STORE_HOSTS.has(String(hostname || '').trim().toLowerCase());
@@ -219,11 +237,8 @@ function App() {
   const [orders, setOrders] = useState([]);
   const [carryoverRouteOrders, setCarryoverRouteOrders] = useState([]);
   const [clientes, setClientes] = useState([]);
-  const [view, setView] = useState(getInitialAdminView);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(ADMIN_SIDEBAR_STORAGE_KEY) === 'true';
-  });
+  const [pathname, setPathname] = useState(getCurrentPathname);
+  const legacyViewHandledRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({ total: 0, pendientes: 0, preparando: 0 });
   const [todayCounter, setTodayCounter] = useState(0);
@@ -267,9 +282,6 @@ function App() {
           const role = roleRecord?.role || null;
           setDashboardRole(role);
           setDashboardRoleRecord(roleRecord || null);
-          if (role === AUTH_ROLES.BRANCH_ADMIN) {
-            setView('tienda_virtual');
-          }
           setIsAuthenticated(
             role === AUTH_ROLES.ADMIN || role === AUTH_ROLES.BRANCH_ADMIN || role === AUTH_ROLES.OPERATOR
           );
@@ -293,14 +305,47 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || route !== 'dashboard') return;
-    window.sessionStorage.setItem(ADMIN_VIEW_STORAGE_KEY, view);
-  }, [route, view]);
+    const handlePopState = () => setPathname(getCurrentPathname());
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigate = useCallback((nextPath, { replace = false } = {}) => {
+    if (!nextPath || typeof window === 'undefined') return;
+    if (nextPath !== window.location.pathname) {
+      const target = `${nextPath}${window.location.hash || ''}`;
+      if (replace) {
+        window.history.replaceState(window.history.state, '', target);
+      } else {
+        window.history.pushState(null, '', target);
+        window.scrollTo(0, 0);
+      }
+    }
+    setPathname(nextPath);
+  }, []);
+
+  const internalRoute = useMemo(
+    () => (route === 'dashboard' && isAuthenticated && dashboardRole
+      ? resolveInternalRoute(pathname, dashboardRole)
+      : null),
+    [dashboardRole, isAuthenticated, pathname, route]
+  );
+  const view = getLegacyViewForRoute(internalRoute);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(ADMIN_SIDEBAR_STORAGE_KEY, String(sidebarCollapsed));
-  }, [sidebarCollapsed]);
+    if (!internalRoute) return;
+    let target = internalRoute.redirect;
+    if (!legacyViewHandledRef.current) {
+      legacyViewHandledRef.current = true;
+      const savedView = window.sessionStorage.getItem(ADMIN_VIEW_STORAGE_KEY);
+      window.sessionStorage.removeItem(ADMIN_VIEW_STORAGE_KEY);
+      const legacyPath = isRootPath(pathname) ? getLegacyViewPath(savedView, dashboardRole) : '';
+      if (legacyPath && !resolveInternalRoute(legacyPath, dashboardRole).redirect) {
+        target = legacyPath;
+      }
+    }
+    if (target) navigate(target, { replace: true });
+  }, [dashboardRole, internalRoute, navigate, pathname]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -499,9 +544,6 @@ function App() {
       const roleRecord = await assertRole(expectedRoles, authUser.uid);
       setDashboardRole(roleRecord.role);
       setDashboardRoleRecord(roleRecord);
-      if (roleRecord.role === AUTH_ROLES.BRANCH_ADMIN) {
-        setView('tienda_virtual');
-      }
       setIsAuthenticated(true);
       setLoginError(false);
       return;
@@ -521,7 +563,8 @@ function App() {
     setDashboardRoleRecord(null);
     setInputPass('');
     setLoginError(false);
-    setView('home');
+    // The next account opens its own landing page.
+    navigate('/', { replace: true });
   };
 
   const handleKitchenLogin = async ({ user, password }) => {
@@ -600,56 +643,31 @@ function App() {
     listos: orders.filter((order) => ['Preparado', 'Listo'].includes(order.estado)).length,
   }), [orders, stats]);
 
-  const navItems = [
-    { id: 'home', label: 'Inicio', mobileLabel: 'Inicio', icon: 'home', group: 'Operación', description: 'Resumen del negocio' },
-    { id: 'lista', label: 'Pedidos', mobileLabel: 'Pedidos', icon: 'orders', group: 'Operación', description: 'Estados y entregas', badge: merchantStats.pendientes || null },
-    { id: 'cocina', label: 'Cocina', mobileLabel: 'Cocina', icon: 'kitchen', group: 'Operación', description: 'Preparación en curso' },
-    { id: 'catalogo', label: 'Catálogo', mobileLabel: 'Catálogo', icon: 'catalog', group: 'Comercio', description: 'Productos y categorías' },
-    { id: 'clientes', label: 'Clientes', mobileLabel: 'Clientes', icon: 'customers', group: 'Comercio', description: 'Directorio y actividad' },
-    { id: 'tienda_virtual', label: 'Tienda Virtual', mobileLabel: 'Tienda', icon: 'store', group: 'Comercio', description: 'Storefront y sucursales' },
-    { id: 'marketing', label: 'Marketing', mobileLabel: 'Marketing', icon: 'marketing', group: 'Crecimiento', description: 'Promociones y campañas' },
-    { id: 'beneficios', label: 'Beneficios', mobileLabel: 'Beneficios', icon: 'benefits', group: 'Crecimiento', description: 'Fidelización y premios' },
-    { id: 'reportes', label: 'Reportes', mobileLabel: 'Reportes', icon: 'reports', group: 'Análisis', description: 'Ventas e historial de pedidos' },
-    { id: 'configuracion', label: 'Configuración', mobileLabel: 'Config.', icon: 'settings', group: 'Sistema', description: 'Usuarios y permisos' },
-  ];
 
-  const availableNavItems = isAdminDashboard
-    ? navItems
-    : isBranchAdminDashboard
-      ? navItems.filter((item) => ['home', 'cocina', 'lista', 'tienda_virtual'].includes(item.id))
-      : navItems.filter((item) => ['home', 'cocina', 'lista'].includes(item.id));
-  const currentViewMeta = view === 'ingreso'
-    ? { id: 'ingreso', label: 'Nuevo pedido', icon: 'plus' }
-    : availableNavItems.find((item) => item.id === view) || availableNavItems[0];
-
-  useEffect(() => {
-    if (!isAuthenticated || view === 'ingreso' || availableNavItems.some((item) => item.id === view)) {
-      return;
-    }
-
-    setView(isBranchAdminDashboard ? 'tienda_virtual' : 'home');
-  }, [availableNavItems, isAuthenticated, view]);
+  const managerGroups = useMemo(() => getManagerGroupsForRole(dashboardRole), [dashboardRole]);
 
   if (route === 'privacy') {
-    return <PrivacyPolicyView />;
+    return <LazyScreen><PrivacyPolicyView /></LazyScreen>;
   }
 
   if (route === 'account-deletion') {
-    return <AccountDeletionView />;
+    return <LazyScreen><AccountDeletionView /></LazyScreen>;
   }
 
   if (isPublicStoreRoute) {
     return (
-      <TiendaVirtualView
-        onCreateOrder={addOrder}
-        publicStoreUrl={publicStoreUrl}
-        mode="public"
-      />
+      <LazyScreen>
+        <TiendaVirtualView
+          onCreateOrder={addOrder}
+          publicStoreUrl={publicStoreUrl}
+          mode="public"
+        />
+      </LazyScreen>
     );
   }
 
   if (isDriverRoute) {
-    return <DriverView />;
+    return <LazyScreen><DriverView /></LazyScreen>;
   }
 
   if (isKitchenRoute) {
@@ -665,7 +683,13 @@ function App() {
       );
     }
 
-    return <KitchenView orders={orders} carryoverRouteOrders={carryoverRouteOrders} />;
+    return (
+      <ComandaApp
+        mode="kitchen"
+        orders={orders}
+        carryoverRouteOrders={carryoverRouteOrders}
+      />
+    );
   }
 
   if (isCrmRoute) {
@@ -681,7 +705,7 @@ function App() {
       );
     }
 
-    return <CrmView />;
+    return <LazyScreen><CrmView /></LazyScreen>;
   }
 
   if (!isAuthenticated) {
@@ -837,83 +861,64 @@ function App() {
     );
   }
 
+  if (internalRoute?.app === 'comanda') {
+    return (
+      <ComandaApp
+        view={internalRoute.view}
+        isAdmin={isAdminDashboard}
+        isOperator={isOperatorDashboard}
+        branchName={dashboardBranch?.name || (isAdminDashboard ? 'Todas las sucursales' : '')}
+        pendingCount={merchantStats.pendientes}
+        orders={orders}
+        carryoverRouteOrders={carryoverRouteOrders}
+        clientes={clientes}
+        nextOrderNumber={nextOrderNumber}
+        ordersBranchId={ordersBranchId}
+        onAddOrder={addOrder}
+        onEnviarPedido={handleEnviarPedido}
+        onNavigate={navigate}
+        onOpenManager={MANAGER_ROLES.includes(dashboardRole) ? () => navigate(getLandingPath(dashboardRole)) : undefined}
+        onLogout={handleDashboardLogout}
+      />
+    );
+  }
+
+  if (internalRoute?.app === 'manager') {
+    return (
+      <ManagerApp
+        role={dashboardRole}
+        groups={managerGroups}
+        groupId={internalRoute.groupId}
+        toolId={internalRoute.toolId}
+        screen={internalRoute.screen}
+        username={dashboardRoleRecord?.username || ''}
+        branch={dashboardBranch}
+        orders={orders}
+        stats={merchantStats}
+        clientes={clientes}
+        onNavigatePath={navigate}
+        onOpenComanda={() => navigate('/comanda')}
+        onLogout={handleDashboardLogout}
+      />
+    );
+  }
+
+  return null;
+}
+
+function LazyScreen({ children }) {
   return (
-    <MerchantAdminShell
-      activeView={view}
-      branch={dashboardBranch}
-      collapsed={sidebarCollapsed}
-      navItems={availableNavItems}
-      onCollapsedChange={setSidebarCollapsed}
-      onCreateOrder={() => setView('ingreso')}
-      onLogout={handleDashboardLogout}
-      onNavigate={setView}
-      role={dashboardRole}
-      stats={merchantStats}
-      title={currentViewMeta?.label || 'Inicio'}
-      username={dashboardRoleRecord?.username || ''}
-    >
-      <section className={`merchant-module merchant-module--${view}`}>
-        {view === 'home' && (
-          <MerchantAdminHome
-            branch={dashboardBranch}
-            navItems={availableNavItems}
-            onNavigate={setView}
-            orders={orders}
-            role={dashboardRole}
-            stats={merchantStats}
-          />
+    <ScreenBoundary>
+      <Suspense
+        fallback={(
+          <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: APP_THEME.textSoft, fontWeight: 700 }}>
+            Cargando…
+          </div>
         )}
-
-        {view === 'ingreso' && (
-          <>
-          {(isAdminDashboard || isOperatorDashboard) && <WhaticketClientLinkPanel
-            clientes={clientes}
-            branchScope={isAdminDashboard ? '' : 'granada'}
-          />}
-          <OrderForm
-            onAddOrder={addOrder}
-            clientes={clientes}
-            allowClientDirectory={isAdminDashboard || isOperatorDashboard}
-            nextOrderNumber={nextOrderNumber}
-            branchId={ordersBranchId || 'granada'}
-          />
-          </>
-        )}
-
-        {view === 'cocina' && <KitchenView orders={orders} carryoverRouteOrders={carryoverRouteOrders} allowRuta={isAdminDashboard} />}
-        {view === 'lista' && <ListaPedidos pedidos={[...orders, ...carryoverRouteOrders]} onEnviarPedido={handleEnviarPedido} />}
-
-        {view === 'catalogo' && isAdminDashboard && (
-          <ConfiguracionView key="catalogo" mode="store" initialSection="catalogo" navigationScope="catalogo" />
-        )}
-
-        {view === 'clientes' && isAdminDashboard && (
-          <BaseDatosView clientes={clientes} initialSection="clientes" showModuleNav={false} />
-        )}
-
-        {view === 'tienda_virtual' && (isAdminDashboard || isBranchAdminDashboard) && (
-          <TiendaVirtualAdminView
-            branchScope={isBranchAdminDashboard ? dashboardBranch : null}
-            username={dashboardRoleRecord?.username || ''}
-            initialSection="resumen"
-            navigationScope="storefront"
-          />
-        )}
-
-        {view === 'marketing' && isAdminDashboard && (
-          <ConfiguracionView key="marketing" mode="store" initialSection="promos_tienda" navigationScope="marketing" />
-        )}
-
-        {view === 'beneficios' && isAdminDashboard && (
-          <ConfiguracionView key="beneficios" mode="store" initialSection="recompensas" navigationScope="beneficios" />
-        )}
-
-        {view === 'reportes' && isAdminDashboard && <CrmView />}
-        {view === 'configuracion' && isAdminDashboard && (
-          <ConfiguracionView mode="users" username={dashboardRoleRecord?.username || ''} />
-        )}
-      </section>
-    </MerchantAdminShell>
+      >
+        {children}
+      </Suspense>
+    </ScreenBoundary>
   );
 }
 
