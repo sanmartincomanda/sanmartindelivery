@@ -67,11 +67,19 @@ export const loadRewardSettings = async (database) =>
 const invoiceRef = (database, invoiceId) => database.ref(`${GOLD_PATHS.invoices}/${invoiceId}`);
 const registryRef = (database, invoiceId) => database.ref(`${GOLD_PATHS.registry}/${goldEarnKey(invoiceId)}`);
 
-// Plain reads can come from a cache that a concurrent request on the same
-// instance left behind. A stored owner is always real (the registry only goes
-// from empty to one owner), but "empty" may be stale: only the registry
-// transaction in claimGoldInvoice decides who owns an invoice.
-const readRegistry = async (database, invoiceId) => (await registryRef(database, invoiceId).get()).val();
+// Who owns an invoice is decided only by what the server confirmed. Within one
+// process, a plain read of a watched path, and the first run of a transaction,
+// both include writes this process sent and the server has not accepted yet
+// (another request's attempt, which the server may still refuse). So no
+// transaction here aborts because of a value it sees: it writes that value back
+// unchanged, the server accepts the write only if it holds the same value, and
+// otherwise the SDK runs it again with the server's value. Only a committed
+// snapshot is trusted.
+const confirmOnServer = (current) => current;
+
+// The registry entry as the server holds it (a write of the same value).
+const confirmedRegistry = async (database, invoiceId) =>
+  (await registryRef(database, invoiceId).transaction(confirmOnServer)).snapshot.val();
 
 const resolveInvoiceByToken = async (database, token) => {
   if (!isWellFormedGoldToken(token)) return null;
@@ -219,18 +227,19 @@ const createOnce = (ref, value) => ref.transaction((current) => (current ? undef
 // the claim was in flight. Safe to run any number of times.
 export const completeGoldClaim = async (database, { invoiceId, uid, now = Date.now(), hooks = {}, owner = null }) => {
   const earnKey = goldEarnKey(invoiceId);
-  const registry = owner || (await readRegistry(database, invoiceId));
+  const registry = owner || (await confirmedRegistry(database, invoiceId));
   if (!uid || registry?.uid !== uid) fail(GOLD_STATUS_MESSAGES[GOLD_INVOICE_STATUS.CLAIMED], 409, 'ALREADY_CLAIMED');
   const fresh = (await invoiceRef(database, invoiceId).get()).val() || {};
   const accountRef = database.ref(`${GOLD_PATHS.accounts}/${uid}`);
   const stopped = [GOLD_INVOICE_STATUS.VOIDED, GOLD_INVOICE_STATUS.RETURNED].includes(fresh.status);
 
-  let credit = (await accountRef.child(`earnedOrderPoints/${earnKey}`).get()).val();
-  if (!credit && !stopped) {
+  // Stopped: only an earlier credit matters, and the adjustments take it back.
+  let credit = stopped ? (await accountRef.child(`earnedOrderPoints/${earnKey}`).get()).val() : null;
+  if (!stopped) {
     const points = Math.max(0, Math.trunc(Number(fresh.points) || 0));
     const result = await accountRef.transaction((current) => {
       const account = current || { customerId: uid, pointsBalance: 0, lifetimePointsEarned: 0, lifetimePointsRedeemed: 0, createdAt: now };
-      if (account.earnedOrderPoints?.[earnKey]) return undefined;
+      if (account.earnedOrderPoints?.[earnKey]) return confirmOnServer(current);
       const balanceBefore = Math.trunc(Number(account.pointsBalance) || 0);
       const balanceAfter = balanceBefore + points;
       return {
@@ -273,8 +282,10 @@ export const completeGoldClaim = async (database, { invoiceId, uid, now = Date.n
     if (!invoice) return invoice;
     // The registry already chose this customer: only an annulment or a full
     // return that arrived in the meantime keeps the invoice from closing.
-    if (!credit || invoice.status === GOLD_INVOICE_STATUS.CLAIMED) return undefined;
-    if ([GOLD_INVOICE_STATUS.VOIDED, GOLD_INVOICE_STATUS.RETURNED].includes(invoice.status)) return undefined;
+    if (!credit) return undefined;
+    if ([GOLD_INVOICE_STATUS.CLAIMED, GOLD_INVOICE_STATUS.VOIDED, GOLD_INVOICE_STATUS.RETURNED].includes(invoice.status)) {
+      return confirmOnServer(invoice);
+    }
     return {
       ...invoice,
       status: GOLD_INVOICE_STATUS.CLAIMED,
@@ -322,7 +333,7 @@ export const claimGoldInvoice = async (database, { uid, token, now = Date.now(),
   const { invoiceId, invoice } = found;
 
   // A customer who already won this invoice continues from where it stopped.
-  const registry = await readRegistry(database, invoiceId);
+  const registry = await confirmedRegistry(database, invoiceId);
   if (registry?.uid === uid) {
     return claimOutcome(await completeGoldClaim(database, { invoiceId, uid, now, hooks, owner: registry }), true);
   }
@@ -355,7 +366,7 @@ export const claimGoldInvoice = async (database, { uid, token, now = Date.now(),
   const attemptId = crypto.randomUUID();
   const won = await registryRef(database, invoiceId).transaction((current) =>
     current
-      ? undefined
+      ? confirmOnServer(current)
       : {
           invoiceId,
           uid,
@@ -367,11 +378,11 @@ export const claimGoldInvoice = async (database, { uid, token, now = Date.now(),
           updatedAt: now,
         }
   );
-  if (!won.committed) {
-    // Aborted on a stored owner: from the server, or a cached owner, which is real.
-    const owner = won.snapshot.val();
-    if (owner?.uid === uid) {
-      return claimOutcome(await completeGoldClaim(database, { invoiceId, uid, now, hooks, owner }), true);
+  const entry = won.committed ? won.snapshot.val() : null;
+  if (entry?.attemptId !== attemptId) {
+    // The server confirmed an owner that is not this attempt.
+    if (entry?.uid === uid) {
+      return claimOutcome(await completeGoldClaim(database, { invoiceId, uid, now, hooks, owner: entry }), true);
     }
     fail(GOLD_STATUS_MESSAGES[GOLD_INVOICE_STATUS.CLAIMED], 409, 'ALREADY_CLAIMED');
   }
@@ -387,7 +398,7 @@ export const claimGoldInvoice = async (database, { uid, token, now = Date.now(),
   await hooks.afterRegistry?.();
 
   return claimOutcome(
-    await completeGoldClaim(database, { invoiceId, uid, now, hooks, owner: won.snapshot.val() }),
+    await completeGoldClaim(database, { invoiceId, uid, now, hooks, owner: entry }),
     false
   );
 };
@@ -475,7 +486,7 @@ const applyAccountDeduction = async (database, { uid, invoiceId, invoice, adjust
   return { adjustmentKey, deduction: outcome.deduction, balanceAfter: outcome.balanceAfter };
 };
 
-const winnerOf = async (database, invoiceId) => String((await readRegistry(database, invoiceId))?.uid || '');
+const winnerOf = async (database, invoiceId) => String((await confirmedRegistry(database, invoiceId))?.uid || '');
 
 // Annulment seen in SICAR. Before the claim the QR stops working; after it,
 // everything still held for the invoice is taken back, even if that leaves

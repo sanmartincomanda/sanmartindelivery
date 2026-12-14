@@ -16,7 +16,7 @@ import {
   set as clientSet,
   update as clientUpdate,
 } from 'firebase/database';
-import { initializeApp } from 'firebase-admin/app';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import {
@@ -214,7 +214,7 @@ const {
 } = await import('../netlify/functions/_shared/goldInvoiceLedger.mjs');
 
 const now = Date.now();
-const clients = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9'];
+const clients = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c12', 'c13'];
 await db.ref().set({
   userRoles: {
     admin1: { role: 'admin' },
@@ -548,6 +548,31 @@ raceResults.forEach((response, index) => {
 checks += 1; // the winner's five calls succeed, the loser's five are refused
 eq([await balance(raceWinner), await balance(raceLoser)], [53, 0], 'only the winner is credited');
 eq(raceResults.filter((response) => response.status === 409).length, 5, 'the loser gets five refusals');
+
+// An attempt that this process has not had confirmed yet decides nothing.
+// A second Admin app keeps the whole database in its cache and goes offline:
+// c12's attempt stays pending there while c13 wins through another instance.
+{
+  const settle = (promise) => promise.then((result) => ({ result }), (error) => ({ error }));
+  const target = await createInvoice();
+  const pendingApp = initializeApp({ projectId: NAMESPACE, databaseURL: process.env.FIREBASE_DATABASE_URL }, 'pending-claims');
+  const pendingDb = getDatabase(pendingApp);
+  const listener = pendingDb.ref().on('value', () => {});
+  await pendingDb.ref().once('value');
+  pendingDb.goOffline();
+  const pendingLoser = settle(claimGoldInvoice(pendingDb, { uid: 'c12', token: target.token }));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const pendingWinner = settle(claimGoldInvoice(pendingDb, { uid: 'c13', token: target.token }));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  eq((await claimGoldInvoice(db, { uid: 'c13', token: target.token })).status, 'claimed', 'c13 wins on the server');
+  pendingDb.goOnline();
+  const [loser, winner] = await Promise.all([pendingLoser, pendingWinner]);
+  eq(loser.error?.code, 'ALREADY_CLAIMED', 'the pending attempt of c12 is refused once the server answers');
+  eq([winner.error?.code, winner.result?.status, winner.result?.resumed], [undefined, 'claimed', true], 'c13 is not refused because of c12 pending');
+  eq([await balance('c13'), await balance('c12')], [53, 0], 'credited once, to the server owner');
+  pendingDb.ref().off('value', listener);
+  await deleteApp(pendingApp);
+}
 
 // A cut at each step: the same customer's retry, or the repair, finishes it.
 const cut = (step) => ({ [step]: async () => { throw new Error(`cut ${step}`); } });
