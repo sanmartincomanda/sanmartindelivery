@@ -47,6 +47,11 @@ la app ya no lo usa; queda en solo lectura y los cupones dejan de ser públicos.
    pedidos y entrar a Cupones queda bloqueado (la función falla cerrada).
 5. **Publicar la web** (integrar en `main`, que publica Netlify y la tienda).
    Verificar los dominios reales y su `/release.json`, como pide `AGENTS.md`.
+   `GET https://admintv.sanmartinsr.com/.netlify/functions/staff-security`
+   responde solo si cada PIN está configurado
+   (`{"orderCancelPin":true,"couponsPin":true}`), nunca su valor.
+   Netlify lee las variables al publicar, así que un PIN agregado después
+   requiere volver a publicar.
 6. **Probar en producción** con un administrador: subir una foto de producto,
    entrar a Cupones con el PIN nuevo y anular un pedido de prueba si lo autorizás.
 7. **Reglas de Storage**, solo después del paso 6:

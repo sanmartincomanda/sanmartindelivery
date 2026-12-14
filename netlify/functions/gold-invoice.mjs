@@ -1,9 +1,10 @@
 import { getFirebaseAdmin, jsonResponse, verifyFirebaseRequest } from './_shared/poket.mjs';
-import { claimGoldInvoice, hashClientIp, previewGoldInvoice } from './_shared/goldInvoiceLedger.mjs';
+import { claimGoldInvoice, goldProgramStatus, hashClientIp, previewGoldInvoice } from './_shared/goldInvoiceLedger.mjs';
 
 // Miembro Gold: points for in-store SICAR invoices through a QR.
 // - preview: what the QR is worth. No session needed.
 // - claim:   credits the invoice to the signed-in store account, once.
+// - status:  { enabled, qrValidityHours } and nothing else. No session, no token.
 // Off until goldInvoiceSettings/enabled is true (it starts false): every call
 // answers "Programa no disponible". The QR token arrives in the body, never
 // in a URL, and is never logged.
@@ -56,6 +57,10 @@ export const handler = async (event) => {
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail('Solicitud invalida.', 400, 'INVALID_BODY');
     const token = String(body.token || '');
 
+    if (body.action === 'status') {
+      const { database } = getFirebaseAdmin();
+      return jsonResponse(200, await goldProgramStatus(database), headers);
+    }
     if (body.action === 'preview') {
       const { database } = getFirebaseAdmin();
       const result = await previewGoldInvoice(database, { token, ipHash: hashClientIp(clientIp(event.headers)) });

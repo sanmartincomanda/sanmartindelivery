@@ -44,7 +44,7 @@ const shouldLoadPublicStore = () => {
   }
 
   if (isLocalHostname(hostname)) {
-    return hash.startsWith("tienda") || ["/granada", "/nindiri", "/masaya"].includes(pathname);
+    return hash.startsWith("tienda") || ["/granada", "/nindiri", "/masaya", "/gold/factura"].includes(pathname);
   }
 
   return true;
@@ -141,9 +141,14 @@ root.render(
   </React.StrictMode>
 );
 
-const applicationModule = publicStore
-  ? import("./PublicStoreApp.jsx")
-  : import("@app-entry");
+// Each dynamic import lives in its own function. When both sat in one
+// expression, the minifier folded them into a single preload call that only
+// listed the internal app's files, so the storefront loaded without the CSS of
+// TiendaVirtualView. scripts/testEntryCss.mjs checks the built files for this.
+const loadPublicStore = () => import("./PublicStoreApp.jsx");
+const loadInternalApps = () => import("@app-entry");
+
+const applicationModule = (publicStore ? loadPublicStore : loadInternalApps)();
 
 applicationModule
   .then(({ default: App }) => {

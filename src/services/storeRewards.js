@@ -224,6 +224,14 @@ export const normalizeStoreRewardAccount = (account = {}, customerId = '') => {
         : {},
     updatedAt: normalizeRewardTimestamp(source.updatedAt),
     createdAt: normalizeRewardTimestamp(source.createdAt),
+    // Miembro Gold expiry warning, written by the server a week before points
+    // expire: { at, points }. Shown only while the invoice program is on.
+    goldExpiryNotice:
+      source.goldExpiryNotice &&
+      Number(source.goldExpiryNotice.at) > 0 &&
+      Math.trunc(Number(source.goldExpiryNotice.points)) > 0
+        ? { at: Number(source.goldExpiryNotice.at), points: Math.trunc(Number(source.goldExpiryNotice.points)) }
+        : null,
   };
 };
 

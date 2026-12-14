@@ -8,6 +8,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import {
   evaluatePinAttempt,
+  getPinConfigurationStatus,
   handler,
   MAX_PIN_FAILURES,
   mergeStaffClaims,
@@ -55,6 +56,10 @@ const call = async (token, body, status, method = 'POST') => {
 
 try {
   await call('', {}, 204, 'OPTIONS');
+
+  // Configuration status: booleans only, no sign-in, never the values.
+  assert.deepEqual(await call('', {}, 200, 'GET'), { orderCancelPin: false, couponsPin: false });
+  await call('', {}, 405, 'PUT');
   await call('', { action: 'verify-pin', purpose: 'coupons', pin: '1' }, 401);
   await call('admin', { action: 'other' }, 400);
   await call('admin', { action: 'verify-pin', purpose: 'unknown', pin: '1' }, 400);
@@ -67,6 +72,9 @@ try {
 
   process.env.ORDER_CANCEL_PIN = '4821';
   process.env.COUPONS_PIN = '93017265';
+  const status = await call('', {}, 200, 'GET');
+  assert.deepEqual(status, { orderCancelPin: true, couponsPin: true });
+  assert.ok(!JSON.stringify(status).includes('4821') && !JSON.stringify(status).includes('93017265'));
 
   // Wrong PINs lock the account for this purpose after the limit.
   for (let attempt = 1; attempt < MAX_PIN_FAILURES; attempt += 1) {
@@ -105,7 +113,8 @@ try {
   assert.deepEqual(afterLock, { status: 'wrong', next: { failures: 1, lastFailureAt: now } });
   assert.equal(evaluatePinAttempt({ pin: '1', expectedPin: '', now }).status, 'wrong');
   assert.equal(PIN_LOCK_MS, 15 * 60 * 1000);
-  checks += 6;
+  assert.deepEqual(getPinConfigurationStatus({ ORDER_CANCEL_PIN: ' ', COUPONS_PIN: '1' }), { orderCancelPin: false, couponsPin: true });
+  checks += 7;
 
   console.log(`OK staff-security: ${checks} checks (emulator only)`);
 } finally {

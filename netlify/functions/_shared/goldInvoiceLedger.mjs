@@ -123,6 +123,13 @@ export const publicInvoiceView = (invoice, status, settings) => ({
   expiresAt: qrExpiresAt(invoice, settings),
 });
 
+// status: no session, no token. Only whether the program is on and how long a
+// QR lasts, so the store knows whether to show anything new.
+export const goldProgramStatus = async (database) => {
+  const settings = await loadGoldSettings(database);
+  return { enabled: settings.enabled === true, qrValidityHours: settings.qrValidityHours };
+};
+
 // preview: no session. Its only effects are the per-IP-hash counter and
 // openedAt, which tells the till display that the QR was opened.
 export const previewGoldInvoice = async (database, { token, ipHash, now = Date.now() }) => {

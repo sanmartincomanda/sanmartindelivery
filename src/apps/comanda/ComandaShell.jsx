@@ -9,6 +9,10 @@ const BRAND_LOGO_PATH = '/tienda/branding/logo-mark.svg';
  * Comanda frame: two destinations (Pedidos, Cocina) and one visible action
  * (Nuevo pedido). Kitchen-only accounts get `views={['cocina']}` and no
  * Nuevo pedido button.
+ *
+ * layout="workspace": fixed-height list + detail (new orders screen).
+ * layout="page": the page scrolls, for existing screens mounted in the frame.
+ * onOpenManager: administrators get a link back to Delivery Manager.
  */
 export default function ComandaShell({
   branchName,
@@ -16,8 +20,10 @@ export default function ComandaShell({
   views = ['pedidos', 'cocina'],
   pendingCount = 0,
   canCreateOrder = true,
+  layout = 'workspace',
   onNavigate,
   onCreateOrder,
+  onOpenManager,
   onLogout,
   filters,
   children,
@@ -28,7 +34,7 @@ export default function ComandaShell({
   ].filter((item) => views.includes(item.id));
 
   return (
-    <div className="sm-app" data-app="comanda">
+    <div className="sm-app" data-app="comanda" data-layout={layout}>
       <header className="cm-topbar">
         <div className="cm-brand">
           <img src={BRAND_LOGO_PATH} alt="" />
@@ -56,21 +62,29 @@ export default function ComandaShell({
         )}
 
         <div className="cm-topbar__end">
+          {onOpenManager && (
+            <button type="button" className="cm-manager-link" onClick={onOpenManager} title="Abrir Delivery Manager">
+              <Icon name="settings" />
+              <span>Delivery Manager</span>
+            </button>
+          )}
           {canCreateOrder && (
             <button type="button" className="cm-new-order" onClick={onCreateOrder} aria-label="Nuevo pedido">
               <Icon name="plus" />
               <span>Nuevo pedido</span>
             </button>
           )}
-          <button type="button" className="cm-icon-button" onClick={onLogout} aria-label="Cerrar sesión" title="Cerrar sesión">
-            <Icon name="logout" />
-          </button>
+          {onLogout && (
+            <button type="button" className="cm-icon-button" onClick={onLogout} aria-label="Cerrar sesión" title="Cerrar sesión">
+              <Icon name="logout" />
+            </button>
+          )}
         </div>
       </header>
 
-      {filters}
+      {filters || <span className="cm-filters-empty" aria-hidden="true" />}
 
-      {children}
+      <main className="cm-main">{children}</main>
 
       {items.length > 1 && (
         <nav className="cm-mobile-nav" aria-label="Comanda">
@@ -86,7 +100,7 @@ export default function ComandaShell({
             </button>
           ))}
           {canCreateOrder && (
-            <button type="button" onClick={onCreateOrder}>
+            <button type="button" aria-current={activeView === 'nuevo' ? 'page' : undefined} onClick={onCreateOrder}>
               <Icon name="plus" size={20} />
               Nuevo pedido
             </button>
