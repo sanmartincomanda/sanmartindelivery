@@ -223,6 +223,34 @@ const transactionRecord = ({ uid, invoiceId, invoice, type, points, signedPoints
 
 const createOnce = (ref, value) => ref.transaction((current) => (current ? undefined : value));
 
+const isSafeDisplayId = (value) => /^[a-z0-9_-]{1,64}$/.test(String(value || ''));
+
+// The till display shows "Puntos acreditados" when its ticket turns claimed:
+// status, claimedAt and the removal of the token go in one write. The invoice
+// names its display (displayId, written by the connector); a ticket the
+// connector has not written, or already removed, is left alone. The claim is
+// already complete here, so a failure only delays the display, which the
+// connector also corrects on its next pass.
+const markDisplayTicketClaimed = async (database, { invoiceId, invoice, claimedAt }) => {
+  if (!isSafeDisplayId(invoice?.displayId)) return false;
+  try {
+    const result = await database
+      .ref(`${GOLD_PATHS.displays}/${invoice.displayId}/tickets/${invoiceId}`)
+      .transaction((ticket) => {
+        // The first run sees only the local cache: writing null back makes the
+        // server answer with the ticket it holds, if any (null stays null).
+        if (ticket == null) return null;
+        if (ticket.status === 'claimed') return undefined;
+        const { token, ...rest } = ticket;
+        return { ...rest, status: 'claimed', claimedAt };
+      });
+    return result.snapshot.val()?.status === 'claimed';
+  } catch (error) {
+    console.warn('gold display ticket not updated', invoiceId, error?.message || error);
+    return false;
+  }
+};
+
 // Steps 2 to 4, then the adjustments an annulment or return registered while
 // the claim was in flight. Safe to run any number of times.
 export const completeGoldClaim = async (database, { invoiceId, uid, now = Date.now(), hooks = {}, owner = null }) => {
@@ -305,6 +333,9 @@ export const completeGoldClaim = async (database, { invoiceId, uid, now = Date.n
   if (credit) await reconcileInvoiceAdjustments(database, { invoiceId, uid, invoice: finalInvoice, now });
   const finalState = finalInvoice.status === GOLD_INVOICE_STATUS.CLAIMED ? 'claimed' : String(finalInvoice.status || 'review');
   await registryRef(database, invoiceId).update({ state: finalState, updatedAt: now, ...(credit ? { points: credit.points } : {}) });
+  if (finalState === 'claimed') {
+    await markDisplayTicketClaimed(database, { invoiceId, invoice: finalInvoice, claimedAt: Number(finalInvoice.claim?.claimedAt) || now });
+  }
 
   const account = (await accountRef.get()).val() || {};
   return {

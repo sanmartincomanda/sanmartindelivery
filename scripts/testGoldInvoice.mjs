@@ -523,6 +523,21 @@ eq([body.balance, body.resumed], [106, true], 'second claim adds nothing');
 await expectStatus(call({ action: 'claim', token: sample.token }, { uid: 'c2' }), 409, 'ALREADY_CLAIMED', 'another customer after the claim');
 eq((await call({ action: 'preview', token: sample.token })).body.status, 'claimed', 'preview after the claim');
 
+// The till display: the claim marks its ticket in the same write.
+{
+  const shown = await createInvoice({ extra: { displayId: 'granada_caja3' } });
+  const ticketPath = `goldDisplays/granada_caja3/tickets/${shown.invoiceId}`;
+  await db.ref(ticketPath).set({ ref: 'A-shown', soldAt: 1, eligibleAmount: 530, points: 53, status: 'available', token: shown.token, generatedAt: 1, expiresAt: 2 });
+  await expectStatus(call({ action: 'claim', token: shown.token }, { uid: 'c1' }), 200, '', 'claim of a ticket on the till display');
+  const ticket = await value(ticketPath);
+  eq([ticket.status, ticket.token, ticket.points, ticket.ref], ['claimed', undefined, 53, 'A-shown'], 'the display ticket turns claimed and loses its token');
+  eq(ticket.claimedAt, await value(`goldInvoices/${shown.invoiceId}/claim/claimedAt`), 'the display shows the claim time of the invoice');
+  const unlisted = await createInvoice({ extra: { displayId: 'granada_caja3' } });
+  await expectStatus(call({ action: 'claim', token: unlisted.token }, { uid: 'c1' }), 200, '', 'claim of an invoice the display does not list');
+  eq(await value(`goldDisplays/granada_caja3/tickets/${unlisted.invoiceId}`), null, 'no ticket is created on the display');
+  eq(await value('goldDisplays/granada_caja3/branchId'), 'granada', 'the rest of the display node is untouched');
+}
+
 // Ten simultaneous claims of one QR by the same customer.
 const burst = await createInvoice();
 const burstResults = await Promise.all(Array.from({ length: 10 }, () => call({ action: 'claim', token: burst.token }, { uid: 'c3' })));

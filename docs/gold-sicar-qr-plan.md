@@ -227,7 +227,8 @@ Los descuentos de encabezado se tratan según V1/V4. El conector calcula los pun
 
 - `eligibleAmount`;
 - el desglose (`amountBasis`);
-- `formulaVersion` y los parámetros (`amountPerPoint`, `pointsPerAmount`).
+- `formulaVersion` y los parámetros (`amountPerPoint`, `pointsPerAmount`);
+- `displayId`, la pantalla de caja que muestra su QR (por ejemplo `granada_caja3`), si la caja tiene una. El reclamo lo usa para marcar el ticket de esa pantalla.
 
 **Versión de la fórmula.** Se agrega `storeRewardSettings.formulaVersion`, que el administrador actualiza al cambiar la equivalencia. Un cambio posterior **no recalcula** facturas ya registradas ni movimientos anteriores.
 
@@ -344,7 +345,7 @@ goldDisplays/{displayId}
   - deja en `tickets` solo las de hoy y ayer (hora de Managua) y borra las más viejas;
   - actualiza `lastConnectorSyncAt` en cada lectura, aunque no haya ventas (por ejemplo cada 30 segundos);
   - en una anulación pone `status: voided` o borra el ticket: la app lo saca de la lista y de la pantalla.
-- **Al reclamar,** quien acredita pone `status: claimed`, `claimedAt` y borra `token`, en la misma escritura. La pantalla muestra "Puntos acreditados" 4 segundos y pasa sola a la siguiente de la cola, aunque el conector todavía no haya cambiado `current`. **Esto falta en la función `gold-invoice`**, que hoy no toca `goldDisplays`.
+- **Al reclamar,** la función `gold-invoice` pone `status: claimed`, `claimedAt` (la misma hora que `goldInvoices/{id}/claim/claimedAt`) y borra `token`, en una sola escritura sobre `goldDisplays/{displayId}/tickets/{invoiceId}`, con el `displayId` que el conector guardó en la factura. No crea tickets: si el conector no lo puso o ya lo borró, no escribe nada. Si esa escritura falla, el reclamo igual queda hecho y el conector lo corrige en su siguiente pasada. La pantalla muestra "Puntos acreditados" 4 segundos y pasa sola a la siguiente de la cola, aunque el conector todavía no haya cambiado `current`.
 - **Descargas:** un listener por pantalla sobre un nodo chico (dos días de una caja). Ninguna consulta global.
 
 ---
@@ -723,11 +724,17 @@ Sin publicar. No necesita SICAR: lee el nodo de la pantalla de arriba.
   Crear las cuentas reales necesita autorización del dueño.
 - **Pruebas:** `npm run test:gold-caja` con el emulador (`firebase.gold-caja-test.json`, puertos 19370 a 19373) y Playwright. Simula al conector con el Admin SDK y lee el QR de la pantalla con un decodificador.
 
+### Hecho: integración y correcciones (14 de diciembre de 2026)
+
+- Las ramas `feature/gold-tienda` y `feature/gold-caja-pwa` quedaron unidas en `feature/gold-sicar-qr`.
+- **El dueño de una factura lo decide solo el servidor.** En un mismo proceso, una lectura de una ruta vigilada y la primera pasada de una transacción incluyen escrituras que el servidor todavía no aceptó. Un reclamo podía contestar "ya usada" al dueño real (la falla intermitente de la prueba de dos cuentas), y en teoría acreditar a quien todavía no había ganado. Ahora ninguna transacción del libro se cancela por lo que ve: vuelve a escribir el mismo valor y el servidor lo confirma o la repite con su valor. El registro se consulta así (`confirmedRegistry`) y el abono pasa siempre por su transacción. La prueba nueva usa una segunda app sin conexión y falla con el código anterior.
+- **El reclamo marca el ticket de la pantalla** (sección 4, "Nodo de la pantalla").
+
 ### Pendiente
 
 1. **Diagnóstico de Granada** (informe de `sicarGoldDiagnostico.mjs`) y usuario de solo lectura en la PC de SICAR.
 2. **Conector** en el integrador: detectar facturas, generar el token, pasar las líneas a la fórmula 2, revisar anulaciones y devoluciones y llamar a las ayudas de arriba. Modo sombra en diciembre. Hay que decidir cómo escribe en Firebase: el integrador hoy usa una cuenta de servicio con el SDK del navegador, y estas reglas solo permiten el Admin SDK.
-3. **Pantalla de caja**: la app ya existe (arriba). Falta que el conector escriba el nodo de la pantalla, que el reclamo lo actualice, crear las cuentas reales y probarla en la laptop de la Caja 3.
+3. **Pantalla de caja**: la app ya existe y el reclamo ya marca su ticket (arriba). Falta que el conector escriba el nodo de la pantalla y el `displayId` de cada factura, crear las cuentas reales y probarla en la laptop de la Caja 3.
 4. **Cambio del cliente en SICAR** para facturas a Público en general, después del diagnóstico y con el visto bueno del contador.
 5. **Pedidos online** en `storeRewardsSync`: pasar a la fórmula 2 desde la activación, permitir saldo negativo en anulaciones y consultar `goldEarnRegistry` para no sumar dos veces.
 6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso.
