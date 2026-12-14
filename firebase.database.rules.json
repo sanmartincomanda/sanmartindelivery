@@ -532,6 +532,13 @@
     "goldInvoiceLimits": {
       ".read": false,
       ".write": false
+    },
+    "goldPendingInvoices": {
+      ".read": false,
+      ".write": false,
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid && root.child('userRoles').child(auth.uid).child('role').val() == 'client'"
+      }
     }
   }
 }

@@ -6,7 +6,7 @@ import {
   code128BBars,
   code128BModules,
   code128BValues,
-} from '../src/apps/preview-gold/code128.js';
+} from '../src/services/code128.js';
 
 const sum = (pattern) => [...pattern].reduce((total, width) => total + Number(width), 0);
 

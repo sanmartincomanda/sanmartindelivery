@@ -44,7 +44,7 @@ const shouldLoadPublicStore = () => {
   }
 
   if (isLocalHostname(hostname)) {
-    return hash.startsWith("tienda") || ["/granada", "/nindiri", "/masaya"].includes(pathname);
+    return hash.startsWith("tienda") || ["/granada", "/nindiri", "/masaya", "/gold/factura"].includes(pathname);
   }
 
   return true;

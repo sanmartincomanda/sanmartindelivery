@@ -1,4 +1,4 @@
-import React, { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { getGoogleAuthErrorMessage } from '../services/googleSignIn.js';
 import { getStoreLoginErrorMessage } from '../services/storeLoginAttempt.js';
 import { cartCoverageNoticeKey, createCoverageNoticeGate } from '../services/storeCoverageNotice.js';
@@ -193,6 +193,11 @@ import {
 import { STORE_COUPON_ARCHIVE_USAGE_PATH } from '../services/orderArchive';
 import { onFirebaseAuthChange, signOutCurrentUser, getCurrentAuthUser } from '../services/authRoles';
 import StoreRewardsSheet, { StoreRewardsSummaryCard } from './StoreRewardsSheet';
+import GoldInvoiceClaimSheet from './gold/GoldInvoiceClaimSheet';
+import GoldInvoiceScanner from './gold/GoldInvoiceScanner';
+import { clearPendingGoldClaim, readPendingGoldClaim, savePendingGoldClaim } from '../services/goldClaimLink';
+import { fetchGoldProgramStatus, GOLD_PROGRAM_OFF } from '../services/goldInvoiceApi';
+import { subscribeGoldPendingInvoices } from '../services/goldMembership';
 import {
   FirstOrderRewardCheckoutCard,
   FirstOrderRewardLine,
@@ -1449,11 +1454,18 @@ export default function TiendaVirtualView({
   const [authNotice, setAuthNotice] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authLocating, setAuthLocating] = useState(false);
+  // Miembro Gold: an invoice QR opened from the till display (goldClaimLink.js).
+  // With a pending invoice the store shows it first, and asks for the account
+  // only when the customer wants to add the points.
+  const [goldClaimToken, setGoldClaimToken] = useState(() => (mode === 'dashboard' ? '' : readPendingGoldClaim()));
+  const [goldScannerOpen, setGoldScannerOpen] = useState(false);
+  const [goldProgram, setGoldProgram] = useState(GOLD_PROGRAM_OFF);
+  const [goldPendingInvoices, setGoldPendingInvoices] = useState([]);
   const [authSheetOpen, setAuthSheetOpen] = useState(
-    () => mode !== 'dashboard' && !currentUser && !allowsDirectGuestCatalog
+    () => mode !== 'dashboard' && !currentUser && !allowsDirectGuestCatalog && !goldClaimToken
   );
   const [authPromptDismissed, setAuthPromptDismissed] = useState(
-    () => Boolean(currentUser) || allowsDirectGuestCatalog
+    () => Boolean(currentUser) || allowsDirectGuestCatalog || Boolean(goldClaimToken)
   );
   const [pendingAuthIntent, setPendingAuthIntent] = useState('');
   const [customerOrders, setCustomerOrders] = useState([]);
@@ -2013,6 +2025,27 @@ export default function TiendaVirtualView({
 
     return () => unsubscribe();
   }, [currentUser?.key]);
+
+  // Miembro Gold invoice points: the server is asked only when the Gold screen
+  // opens, never on home. Off (or any error) keeps the screen as it was.
+  useEffect(() => {
+    if (mode === 'dashboard' || !rewardsOpen || !currentUser?.key) return undefined;
+    let active = true;
+    fetchGoldProgramStatus().then((status) => {
+      if (active) setGoldProgram(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, [mode, rewardsOpen, currentUser?.key]);
+
+  useEffect(() => {
+    if (!goldProgram.enabled || !rewardsOpen || !currentUser?.key) {
+      setGoldPendingInvoices((current) => (current.length ? [] : current));
+      return undefined;
+    }
+    return subscribeGoldPendingInvoices(currentUser.key, setGoldPendingInvoices, () => setGoldPendingInvoices([]));
+  }, [goldProgram.enabled, rewardsOpen, currentUser?.key]);
 
   useEffect(() => {
     if (!currentUser?.key) {
@@ -3021,7 +3054,8 @@ export default function TiendaVirtualView({
     activeCategory !== 'todos' || Boolean(query.trim()) || searchFocused || selectedProduct ||
     checkoutOpen || ordersOpen || profileOpen || rewardsOpen || authSheetOpen || authLoading ||
     orderSuccessOpen || firstOrderGiftOpen || welcomeCouponOpen || storeClosedNoticeOpen ||
-    branchSelectorOpen || cartCoverageNotice || pendingOrderUpdateReview || !online;
+    branchSelectorOpen || cartCoverageNotice || pendingOrderUpdateReview || !online ||
+    Boolean(goldClaimToken) || goldScannerOpen;
   const popupAdCandidate = useMemo(() => {
     if (hasBlockingWelcomeCoupon) {
       return null;
@@ -4355,6 +4389,25 @@ export default function TiendaVirtualView({
     }
     setRewardsOpen(true);
   };
+
+  const closeGoldClaim = () => {
+    clearPendingGoldClaim();
+    setGoldClaimToken('');
+    // A visitor who came only for the QR gets the usual welcome afterwards.
+    if (!currentUser && !allowsDirectGuestCatalog && mode !== 'dashboard') setAuthPromptDismissed(false);
+  };
+
+  const openMembershipFromGoldClaim = () => {
+    clearPendingGoldClaim();
+    setGoldClaimToken('');
+    openRewardsPanel();
+  };
+
+  const openGoldClaimFromScanner = useCallback((token) => {
+    savePendingGoldClaim(token);
+    setGoldScannerOpen(false);
+    setGoldClaimToken(token);
+  }, []);
 
   const closeRewardsPanel = () => {
     const shouldReturnToCheckout = rewardsReturnTarget === 'checkout';
@@ -10546,6 +10599,9 @@ export default function TiendaVirtualView({
         onClearSelectedReward={clearSelectedReward}
         onClose={closeRewardsPanel}
         onOpenAuth={() => openAuthSheet('login', 'rewards')}
+        goldProgram={goldProgram}
+        pendingInvoices={goldPendingInvoices}
+        onScanInvoice={() => setGoldScannerOpen(true)}
       />
 
       <FirstOrderRewardSelector
@@ -10635,6 +10691,21 @@ export default function TiendaVirtualView({
             setPopupAdOpen(false);
             setOpenedPopupAdId('');
           }}
+        />
+      )}
+
+      {goldScannerOpen && !goldClaimToken && (
+        <GoldInvoiceScanner onToken={openGoldClaimFromScanner} onClose={() => setGoldScannerOpen(false)} />
+      )}
+
+      {goldClaimToken && !authSheetOpen && (
+        <GoldInvoiceClaimSheet
+          key={goldClaimToken}
+          token={goldClaimToken}
+          currentUser={currentUser}
+          onRequestAuth={(authModeRequested) => openAuthSheet(authModeRequested, 'gold-invoice')}
+          onClose={closeGoldClaim}
+          onOpenMembership={openMembershipFromGoldClaim}
         />
       )}
 

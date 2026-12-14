@@ -356,16 +356,17 @@ El QR es una dirección HTTPS, `https://tienda.sanmartinsr.com/gold/factura#t={t
 
 **Qué viaja en el QR.** No lleva credenciales, montos ni puntos. Va en el fragmento `#`, que el navegador no envía al servidor, así que no aparece en registros de Netlify, analítica ni `Referer`.
 
-**Función nueva `gold-invoice`** (Netlify, Admin SDK, mismo patrón que `first-order-reward.mjs`). Tiene dos acciones:
+**Función nueva `gold-invoice`** (Netlify, Admin SDK, mismo patrón que `first-order-reward.mjs`). Tiene tres acciones:
 
-1. **`preview`.** No exige sesión. Devuelve:
+1. **`status`.** Sin sesión ni token. Devuelve solo `{ enabled, qrValidityHours }`. La tienda la llama únicamente al abrir Miembro Gold con sesión o la página de una factura, nunca en el inicio, y guarda la respuesta 5 minutos. Ante cualquier error la tienda la toma como apagado (falla cerrada) y deja Miembro Gold como estaba.
+2. **`preview`.** No exige sesión. Devuelve:
    - sucursal, caja y fecha;
    - monto elegible y puntos;
    - estado;
    - si es "al portador" o está a nombre de alguien, sin decir de quién.
 
    No cambia nada, salvo marcar `openedAt` para que el monitor sepa que se abrió. Tiene límite por IP: 30 por hora, con la IP guardada como hash.
-2. **`claim`.** Exige token de Firebase de un usuario con rol `client` y valida:
+3. **`claim`.** Exige token de Firebase de un usuario con rol `client` y valida:
    - que el programa esté activo;
    - que la factura esté reclamable, sin vencer ni anular;
    - que la última revisión de estado del conector sea reciente;
@@ -389,6 +390,21 @@ El QR es una dirección HTTPS, `https://tienda.sanmartinsr.com/gold/factura#t={t
 4. **Cierre.** Registro y factura pasan a `claimed`, con el saldo resultante.
 
 Si el proceso se corta entre pasos, el reintento del mismo usuario continúa desde donde quedó. Un reparador (en la función y en el integrador) completa los `claiming` viejos. Nunca reabre una factura para otra persona.
+
+### Enlace del QR (contrato con el conector)
+
+Lo implementa `src/services/goldClaimLink.js`; el conector debe generar exactamente esto:
+
+```
+https://tienda.sanmartinsr.com/gold/factura#t={token}
+```
+
+- `{token}`: 22 caracteres `[A-Za-z0-9_-]` (16 bytes en base64url). Nada más en el enlace: ni montos, ni puntos, ni datos del cliente, ni otros parámetros.
+- El token va en el fragmento `#t=`. Un enlace con otro dominio, otra ruta o un token mal formado no es una factura: la tienda lo ignora.
+- Al abrir la página, la tienda guarda el token en `sessionStorage` (`sanmartin_gold_invoice_claim`, 30 minutos, solo esa pestaña) y lo quita de la barra de direcciones antes de pasar a la ruta de la sucursal. Así sobrevive al inicio de sesión o a crear la cuenta, y no queda en el historial.
+- La tienda lo olvida al sumar los puntos o ante cualquier respuesta final (vencido, anulado, ya usado, de otro cliente, desconocido, programa apagado). Solo lo conserva para iniciar sesión o reintentar tras un error de red o del conector.
+- El token viaja únicamente en el cuerpo de un `POST` a `gold-invoice`, nunca en una dirección.
+- El escáner de la tienda acepta solo estos enlaces; cualquier otro QR muestra "Ese QR no es de una factura de San Martín."
 
 ---
 
@@ -627,6 +643,33 @@ Todo local y apagado. No se publicó nada, no se desplegaron reglas y no se toc�
 - **Saldo negativo en el código actual** (`src/services/storeRewards.js`): el saldo ya no se recorta a 0 al leerlo; una anulación online nunca borra un saldo negativo; un ajuste manual positivo puede reducirlo. Con los datos de hoy no cambia nada, porque ningún saldo es negativo.
 - **Pruebas:** `npm run test:gold-invoice` con el emulador (`firebase.gold-invoice-test.json`, puertos 19350 a 19352).
 
+### Hecho: la tienda (rama `feature/gold-tienda`, 14 de diciembre de 2026)
+
+Local y apagado, como la etapa anterior. Con `goldInvoiceSettings.enabled` en falso la tienda se ve igual que la publicada (34179f5): 13 estados de la tienda en escritorio y teléfono, Miembro Gold incluido, a 0 px.
+
+- **Acción `status`** en `gold-invoice` (sección 6).
+- **Página de la factura** (`src/components/gold/GoldInvoiceClaimSheet.jsx`), en `tienda.sanmartinsr.com/gold/factura#t=…` (contrato en "Enlace del QR"):
+  - vista previa: sucursal y caja, factura, fecha, subtotal elegible, puntos y hasta cuándo vale el QR, con la nota "Subtotal después de descuentos, sin IVA, servicios ni envío";
+  - aviso de "Público en general" cuando corresponde;
+  - iniciar sesión o crear cuenta sin perder la factura;
+  - confirmar ("Sumar N puntos", a la cuenta y código que se muestran) y resultado con el saldo nuevo;
+  - un mensaje propio para cada respuesta de la función: apagado, desconocido, vencido, anulado, devuelto, pedido en línea, ya usado, de otro cliente, en revisión, fuera de alcance, sin puntos, conector sin revisar, límite diario, límite de vistas, sin cuenta de tienda, sesión vencida y sin conexión;
+  - "La factura quedó a tu nombre" **no se muestra** hasta aprobar el cambio de cliente en SICAR (decisiones 3, 4 y 11).
+- **Miembro Gold nuevo** (`src/components/gold/GoldInvoiceMember.jsx`, dentro de `StoreRewardsSheet`), solo con el programa encendido y sesión iniciada:
+  - aviso de saldo negativo (canje bloqueado) y aviso de vencimiento;
+  - puntos pendientes y reservados, solo si existen;
+  - "Escanear factura";
+  - "Tu código de cliente" en texto y en Code 128 (`src/services/code128.js`, el mismo de la vista previa);
+  - movimientos con su detalle (factura, sucursal y caja, subtotal elegible, versión del cálculo, saldo después) y "Cómo funciona".
+  - Lee solo nodos propios: `storeRewardAccounts/{uid}`, `storeRewardTransactions/{uid}` (los mismos de hoy) y `goldPendingInvoices/{uid}`. Ninguna consulta global.
+- **Escáner** (`src/components/gold/GoldInvoiceScanner.jsx`): usa `BarcodeDetector` del navegador; la cámara se pide solo al tocar "Escanear factura" y se apaga al cerrar. Sin detector (Safari, por ejemplo) o sin permiso muestra "Abrí la cámara de tu teléfono y apuntá al QR de la pantalla de caja". Las apps Android e iPhone no se tocaron: su escáner queda para una versión de las apps.
+- **Puntos pendientes:** nodo nuevo `goldPendingInvoices/{uid}/{invoiceId} = { reference, branchId, tillId, points, status ('claimable' o 'review'), createdAt }`. Lo escribirá el servidor (conector o función) para facturas a nombre del cliente que todavía no escaneó; el cliente solo lee el suyo. Regla nueva en `firebase.database.rules.json` (requiere desplegar reglas).
+- **Aviso de vencimiento:** campo `storeRewardAccounts/{uid}/goldExpiryNotice = { at, points }`, que escribirá la tarea diaria de vencimiento. La tienda lo muestra mientras `at` sea futuro.
+- **Cámara:** la cabecera `Permissions-Policy` pasa de `camera=()` a `camera=(self)` en `netlify.toml` y `firebase.json`. Sin ese cambio el navegador bloquea la cámara en la tienda. Aplica a los cinco dominios; solo la tienda la usa.
+- **Pruebas:**
+  - `npm run test:gold-invoice` suma `status` (apagado, encendido, sin datos de más, sin efectos) y la regla de `goldPendingInvoices`;
+  - `npm run test:gold-tienda`, nueva: el navegador contra una compilación QA de la tienda y los emuladores (`firebase.gold-tienda-test.json`, proyecto `demo-gold-tienda`, puertos 19360 a 19363). Cubre apagado (la página lo dice; el inicio no llama a la función; Miembro Gold queda como antes), vista previa, inicio de sesión, reclamo y saldo, Miembro Gold nuevo y detalle, el mismo QR otra vez, vencido, pedido en línea, de otro cliente, desconocido y el escáner con y sin detector. La función corre en el mismo proceso con el emulador; nada sale a producción.
+
 ### Pendiente
 
 1. **Diagnóstico de Granada** (informe de `sicarGoldDiagnostico.mjs`) y usuario de solo lectura en la PC de SICAR.
@@ -635,7 +678,7 @@ Todo local y apagado. No se publicó nada, no se desplegaron reglas y no se toc�
 4. **Cambio del cliente en SICAR** para facturas a Público en general, después del diagnóstico y con el visto bueno del contador.
 5. **Pedidos online** en `storeRewardsSync`: pasar a la fórmula 2 desde la activación, permitir saldo negativo en anulaciones y consultar `goldEarnRegistry` para no sumar dos veces.
 6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso.
-7. **Pantallas**: membresía, reclamo, movimientos y "Cómo funciona" en la tienda; Puntos por factura en Delivery Manager; escáner en la app.
+7. **Pantallas**: las de la tienda están hechas (arriba). Faltan Puntos por factura en Delivery Manager y el escáner en las apps Android e iPhone. Para encender en la tienda: desplegar la regla de `goldPendingInvoices` y publicar el cambio de `Permissions-Policy`.
 8. **Activación** por caja y métricas.
 
 **No se considera terminado** hasta demostrar en el piloto un QR automático por factura y una acreditación única, sin ningún botón del cajero.

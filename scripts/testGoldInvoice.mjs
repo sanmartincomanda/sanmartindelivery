@@ -395,6 +395,13 @@ try {
   await deny('service reads invoices', clientGet(clientRef(svc, 'goldInvoices')));
   await deny('service writes invoices', clientSet(clientRef(svc, 'goldInvoices/granada_1_9/status'), 'claimable'));
   await allow('client still reads its own reward account', clientGet(clientRef(c1, 'storeRewardAccounts/c1')));
+  // Pending invoice points: each customer reads only their own list.
+  await allow('client reads its own pending invoices', clientGet(clientRef(c1, 'goldPendingInvoices/c1')));
+  await deny('client reads another pending list', clientGet(clientRef(c1, 'goldPendingInvoices/c2')));
+  await deny('client lists all pending invoices', clientGet(clientRef(c1, 'goldPendingInvoices')));
+  await deny('client writes its own pending invoices', clientSet(clientRef(c1, 'goldPendingInvoices/c1/x'), { points: 10 }));
+  await deny('display reads pending invoices', clientGet(clientRef(disp, 'goldPendingInvoices/disp1')));
+  await deny('service writes pending invoices', clientSet(clientRef(svc, 'goldPendingInvoices/c1/x'), { points: 10 }));
   console.log(`OK gold rules: ${checks} checks so far`);
 } finally {
   await Promise.all(clientApps.map((app) => deleteClientApp(app)));
@@ -419,7 +426,19 @@ eq(body.error, 'Programa no disponible.', 'disabled message');
 await expectStatus(call({ action: 'claim', token: sample.token }, { uid: 'c1' }), 503, 'PROGRAM_DISABLED', 'claim while off');
 eq(await value(`goldInvoices/${sample.invoiceId}/openedAt`), null, 'nothing marked while off');
 
+// status: public, says only whether the program is on.
+body = await expectStatus(call({ action: 'status' }), 200, '', 'status while off');
+eq(body, { enabled: false, qrValidityHours: 24 }, 'status while off: only the switch and the QR validity');
+body = await expectStatus(call({ action: 'status', token: sample.token }), 200, '', 'status ignores a token');
+eq(Object.keys(body).sort(), ['enabled', 'qrValidityHours'], 'status never returns invoice data');
+eq(await value(`goldInvoices/${sample.invoiceId}/openedAt`), null, 'status does not touch invoices');
+
 await setSettings({ enabled: true, activationAt: Date.UTC(2027, 0, 1, 6), scope: { granada: { 3: true } } });
+body = await expectStatus(call({ action: 'status' }, { uid: 'c1' }), 200, '', 'status with a session');
+eq(body, { enabled: true, qrValidityHours: 24 }, 'status while on');
+await setSettings({ qrValidityHours: 12 });
+eq((await call({ action: 'status' })).body.qrValidityHours, 12, 'status follows the QR validity');
+await setSettings({ qrValidityHours: 24 });
 
 // Preview.
 const unknown = mintGoldToken().token;

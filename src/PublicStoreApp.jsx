@@ -10,6 +10,11 @@ import {
   DEFAULT_STORE_BRANCHES,
   getStoreBranchIdFromPathname,
 } from './services/storeBranches';
+import { captureGoldClaimFromLocation } from './services/goldClaimLink';
+
+// Miembro Gold: keep the invoice token of a /gold/factura#t=... link before the
+// store rewrites the address to the branch path.
+captureGoldClaimFromLocation();
 
 const STORE_CANONICAL_ORIGIN = 'https://tienda.sanmartinsr.com';
 const CHUNK_RECOVERY_FLAG = 'sanmartin_chunk_recovery_once';

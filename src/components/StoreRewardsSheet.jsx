@@ -9,6 +9,7 @@ import SanMartinGoldIcon from './SanMartinGoldIcon';
 import '../App.css';
 import { SAN_MARTIN_THEME } from '../styles/sanMartinTheme';
 import { RetailBackActions } from './storefront/RetailHomeNavigation';
+import { GoldHowItWorks, GoldInvoiceMemberPanel, GoldMovementsList } from './gold/GoldInvoiceMember';
 
 const CLUB_DISPLAY_NAME = 'Miembro Gold San Martin Granada';
 const CLUB_THEME = {
@@ -957,9 +958,17 @@ export default function StoreRewardsSheet({
   onClearSelectedReward,
   onClose,
   onOpenAuth,
+  // Miembro Gold invoice points. Off unless the server says it is on: then the
+  // screen is exactly as before.
+  goldProgram = null,
+  pendingInvoices = [],
+  onScanInvoice,
 }) {
   const [localView, setLocalView] = useState('rewards');
-  const activeView = view || localView;
+  const goldInvoicesOn = goldProgram?.enabled === true && Boolean(currentUser);
+  const requestedView = view || localView;
+  const activeView = requestedView === 'how' && !goldInvoicesOn ? 'rewards' : requestedView;
+  const isSubView = activeView === 'transactions' || activeView === 'how';
   const setActiveView = onViewChange || setLocalView;
   const screenScrollRef = useRef(null);
   const pointsBalance = Number(account?.pointsBalance || 0);
@@ -1028,14 +1037,14 @@ export default function StoreRewardsSheet({
         <button
           type="button"
           className="sm-gold-back-button"
-          aria-label={activeView === 'transactions' ? 'Premios' : 'Tienda'}
-          onClick={activeView === 'transactions' ? () => setActiveView('rewards') : onClose}
+          aria-label={isSubView ? 'Premios' : 'Tienda'}
+          onClick={isSubView ? () => setActiveView('rewards') : onClose}
         >
           <ClubBackIcon size={20} />
-          <span>{activeView === 'transactions' ? 'Premios' : 'Tienda'}</span>
+          <span>{isSubView ? 'Premios' : 'Tienda'}</span>
         </button>
         </RetailBackActions>
-        <strong>{activeView === 'transactions' ? 'Movimientos' : 'Premios'}</strong>
+        <strong>{activeView === 'transactions' ? 'Movimientos' : activeView === 'how' ? 'Cómo funciona' : 'Premios'}</strong>
       </header>
 
       <div ref={screenScrollRef} className="sm-gold-screen-scroll">
@@ -1068,7 +1077,19 @@ export default function StoreRewardsSheet({
                 </div></>}
               </section>
 
-              {activeView === 'rewards' ? (
+              {goldInvoicesOn && activeView === 'rewards' ? (
+                <GoldInvoiceMemberPanel
+                  account={account}
+                  currentUser={currentUser}
+                  pendingInvoices={pendingInvoices}
+                  onScanInvoice={onScanInvoice}
+                  onOpenHowItWorks={() => setActiveView('how')}
+                />
+              ) : null}
+
+              {activeView === 'how' ? (
+                <GoldHowItWorks qrValidityHours={goldProgram?.qrValidityHours || 24} />
+              ) : activeView === 'rewards' ? (
                 <section className="sm-gold-rewards-section">
                   <div className="sm-gold-section-heading">
                     <h1>Premios</h1>
@@ -1088,7 +1109,9 @@ export default function StoreRewardsSheet({
                     <h1>Movimientos</h1>
                     <span>{pointsBalance} pts</span>
                   </div>
-                  {transactionList.length > 0 ? (
+                  {goldInvoicesOn ? (
+                    <GoldMovementsList transactions={transactionList} pendingInvoices={pendingInvoices} />
+                  ) : transactionList.length > 0 ? (
                     <div className="sm-gold-transactions-list">
                       {transactionList.map((transaction) => (
                         <TransactionPreviewItem key={transaction.id} transaction={transaction} />

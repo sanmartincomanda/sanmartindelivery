@@ -1,0 +1,649 @@
+/*
+ * Miembro Gold invoice points. Same visual language as the current Gold screen
+ * (.sm-gold-* in App.css): deep blue, white cards, gold accents. Every rule is
+ * scoped to .gold-inv-*, so nothing here touches the existing store.
+ */
+
+.gold-inv-screen {
+  z-index: 165;
+}
+
+.gold-inv-content {
+  width: min(560px, calc(100% - 32px));
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.gold-inv-card {
+  overflow: hidden;
+  border: 1px solid rgba(29, 116, 199, 0.13);
+  border-radius: 22px;
+  background: #ffffff;
+  box-shadow: 0 15px 32px rgba(10, 42, 78, 0.1);
+}
+
+.gold-inv-hero {
+  padding: 18px 20px;
+  display: grid;
+  gap: 4px;
+  color: #ffffff;
+  background: linear-gradient(132deg, #092746 0%, #0c4b85 52%, #1d74c7 100%);
+}
+
+.gold-inv-hero span {
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.gold-inv-hero strong {
+  font-size: clamp(28px, 7vw, 36px);
+  line-height: 1.05;
+  font-weight: 950;
+}
+
+.gold-inv-facts {
+  margin: 0;
+  padding: 6px 20px;
+  display: grid;
+}
+
+.gold-inv-facts > div {
+  padding: 11px 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid rgba(29, 116, 199, 0.1);
+}
+
+.gold-inv-facts > div:last-child {
+  border-bottom: 0;
+}
+
+.gold-inv-facts dt {
+  color: #5b6b7d;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.gold-inv-facts dd {
+  margin: 0;
+  color: #102846;
+  font-size: 14px;
+  font-weight: 900;
+  text-align: right;
+}
+
+.gold-inv-fineprint {
+  margin: 0;
+  padding: 0 20px 18px;
+  color: #5b6b7d;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.gold-inv-note {
+  margin: 0;
+  padding: 13px 15px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid rgba(29, 116, 199, 0.16);
+  border-radius: 16px;
+  color: #102846;
+  background: #f0f7ff;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.gold-inv-note > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: #0c4b85;
+}
+
+.gold-inv-note.is-gold {
+  border-color: rgba(209, 172, 63, 0.45);
+  color: #614916;
+  background: #f8f3e7;
+}
+
+.gold-inv-note.is-gold > svg {
+  color: #73581e;
+}
+
+.gold-inv-note.is-warn {
+  border-color: rgba(180, 83, 9, 0.28);
+  color: #6b2f07;
+  background: #fff6ec;
+}
+
+.gold-inv-note.is-warn > svg {
+  color: #b45309;
+}
+
+.gold-inv-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.gold-inv-button {
+  min-height: 50px;
+  padding: 0 20px;
+  border: 1px solid #0c4b85;
+  border-radius: 999px;
+  color: #ffffff;
+  background: #0c4b85;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.gold-inv-button:hover:not(:disabled) {
+  background: #092746;
+}
+
+.gold-inv-button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.gold-inv-button.is-quiet {
+  border-color: rgba(29, 116, 199, 0.22);
+  color: #0c4b85;
+  background: #ffffff;
+}
+
+.gold-inv-button.is-quiet:hover {
+  background: #f0f7ff;
+}
+
+.gold-inv-button.is-small {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.gold-inv-button:focus-visible,
+.gold-inv-scan:focus-visible,
+.gold-inv-link:focus-visible,
+.gold-inv-movements button:focus-visible,
+.gold-inv-faq summary:focus-visible {
+  outline: 3px solid rgba(29, 116, 199, 0.5);
+  outline-offset: 2px;
+}
+
+.gold-inv-muted {
+  margin: 0;
+  color: #5b6b7d;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.gold-inv-status {
+  padding: 28px 20px 8px;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.gold-inv-status h1 {
+  margin: 4px 0 0;
+  color: #102846;
+  font-size: clamp(22px, 5vw, 27px);
+  line-height: 1.15;
+  font-weight: 950;
+  letter-spacing: -0.02em;
+}
+
+.gold-inv-status p {
+  max-width: 44ch;
+  margin: 0;
+  color: #44566a;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.gold-inv-status__icon {
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #73581e;
+  background: #f8f3e7;
+}
+
+.gold-inv-status__icon.is-ok {
+  color: #ffffff;
+  background: #0c4b85;
+}
+
+.gold-inv-big {
+  color: #0c4b85;
+  font-size: 40px;
+  line-height: 1;
+  font-weight: 950;
+}
+
+.gold-inv-big.is-negative,
+.gold-inv-movements .is-negative {
+  color: #9a3b0b;
+}
+
+/* Gold screen sections (program on) */
+
+.gold-inv-member {
+  margin-top: 18px;
+  display: grid;
+  gap: 14px;
+}
+
+.gold-inv-chips {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.gold-inv-chips li {
+  padding: 9px 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 1px solid rgba(29, 116, 199, 0.14);
+  border-radius: 999px;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.gold-inv-chips span {
+  color: #5b6b7d;
+  font-weight: 700;
+}
+
+.gold-inv-chips strong {
+  color: #102846;
+  font-weight: 900;
+}
+
+.gold-inv-scan {
+  width: 100%;
+  min-height: 72px;
+  padding: 12px 18px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  border: 0;
+  border-radius: 22px;
+  color: #ffffff;
+  background: linear-gradient(132deg, #0c4b85 0%, #1d74c7 100%);
+  box-shadow: 0 15px 32px rgba(10, 42, 78, 0.16);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gold-inv-scan__icon {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  color: #614916;
+  background: #ffe58d;
+}
+
+.gold-inv-scan strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 950;
+}
+
+.gold-inv-scan small {
+  display: block;
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.gold-inv-code {
+  padding: 18px 20px;
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+
+.gold-inv-code h2 {
+  justify-self: start;
+  margin: 0;
+  color: #102846;
+  font-size: 18px;
+  font-weight: 950;
+}
+
+.gold-inv-barcode {
+  width: min(100%, 360px);
+  height: 72px;
+  display: block;
+}
+
+.gold-inv-code__text {
+  margin: 0;
+  color: #102846;
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+.gold-inv-link {
+  min-height: 48px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid rgba(29, 116, 199, 0.14);
+  border-radius: 16px;
+  color: #0c4b85;
+  background: #ffffff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.gold-inv-link > span {
+  flex: 1;
+  text-align: left;
+}
+
+/* Movements */
+
+.gold-inv-pending {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid rgba(209, 172, 63, 0.45);
+  border-radius: 18px;
+  background: #f8f3e7;
+}
+
+.gold-inv-pending h2 {
+  margin: 0 0 8px;
+  color: #614916;
+  font-size: 16px;
+  font-weight: 950;
+}
+
+.gold-inv-pending ul,
+.gold-inv-movements {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.gold-inv-pending li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: #614916;
+}
+
+.gold-inv-pending small,
+.gold-inv-movements small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.gold-inv-movements button {
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid rgba(29, 116, 199, 0.14);
+  border-radius: 18px;
+  color: #102846;
+  background: #ffffff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gold-inv-movements button > span {
+  min-width: 0;
+}
+
+.gold-inv-movements button strong {
+  font-weight: 900;
+}
+
+.gold-inv-movements button > strong {
+  flex: 0 0 auto;
+  color: #0c4b85;
+  font-size: 16px;
+}
+
+.gold-inv-movements small {
+  color: #5b6b7d;
+}
+
+.gold-inv-detail-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 170;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  background: rgba(8, 42, 79, 0.34);
+}
+
+.gold-inv-detail {
+  width: min(560px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 20px 20px calc(24px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 12px;
+  border-radius: 24px 24px 0 0;
+  background: #ffffff;
+  box-shadow: 0 -12px 40px rgba(8, 42, 79, 0.2);
+}
+
+.gold-inv-detail header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.gold-inv-detail h2 {
+  margin: 0;
+  color: #102846;
+  font-size: 20px;
+  font-weight: 950;
+}
+
+.gold-inv-detail .gold-inv-facts {
+  padding: 0;
+}
+
+.gold-inv-detail .gold-inv-muted {
+  text-align: left;
+}
+
+@media (min-width: 720px) {
+  .gold-inv-detail-overlay {
+    align-items: center;
+  }
+
+  .gold-inv-detail {
+    border-radius: 24px;
+  }
+}
+
+/* How it works and phone-camera steps */
+
+.gold-inv-how {
+  margin-top: 18px;
+  display: grid;
+  gap: 18px;
+  max-width: 640px;
+}
+
+.gold-inv-how h1,
+.gold-inv-how h2 {
+  margin: 0 0 6px;
+  color: #102846;
+  font-weight: 950;
+}
+
+.gold-inv-how h1 {
+  font-size: clamp(22px, 4vw, 27px);
+}
+
+.gold-inv-how h2 {
+  font-size: 18px;
+}
+
+.gold-inv-how .gold-inv-muted {
+  text-align: left;
+}
+
+.gold-inv-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: gold-inv-step;
+  display: grid;
+  gap: 10px;
+}
+
+.gold-inv-steps li {
+  counter-increment: gold-inv-step;
+  position: relative;
+  padding: 12px 14px 12px 54px;
+  border: 1px solid rgba(29, 116, 199, 0.13);
+  border-radius: 16px;
+  background: #ffffff;
+}
+
+.gold-inv-steps li::before {
+  content: counter(gold-inv-step);
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #614916;
+  background: #ffe58d;
+  font-size: 14px;
+  font-weight: 950;
+}
+
+.gold-inv-steps strong {
+  display: block;
+  color: #102846;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.gold-inv-steps span {
+  display: block;
+  margin-top: 3px;
+  color: #5b6b7d;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.gold-inv-faq details {
+  border-bottom: 1px solid rgba(29, 116, 199, 0.12);
+}
+
+.gold-inv-faq summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #102846;
+  font-size: 15px;
+  font-weight: 900;
+  list-style: none;
+  cursor: pointer;
+}
+
+.gold-inv-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.gold-inv-faq details[open] summary svg {
+  transform: rotate(90deg);
+}
+
+.gold-inv-faq p {
+  margin: 0 0 14px;
+  color: #44566a;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* Scanner */
+
+.gold-inv-camera {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 3 / 4;
+  max-height: 62vh;
+  border-radius: 24px;
+  background: #061a30;
+}
+
+.gold-inv-camera video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.gold-inv-camera__frame {
+  position: absolute;
+  inset: 18%;
+  border: 3px solid #ffe58d;
+  border-radius: 22px;
+  box-shadow: 0 0 0 999px rgba(6, 26, 48, 0.35);
+}
+
+.gold-inv-camera__label {
+  margin: 0;
+  color: #102846;
+  font-size: 16px;
+  font-weight: 900;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gold-inv-screen,
+  .gold-inv-content {
+    animation: none;
+  }
+}

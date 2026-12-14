@@ -31,6 +31,7 @@
     "test:first-order-rewards": "node scripts/testFirstOrderRewards.mjs",
     "test:gold-code128": "node --test scripts/testCode128.mjs",
     "test:gold-invoice": "node scripts/testGoldInvoice.mjs",
+    "test:gold-tienda": "node scripts/testGoldTienda.mjs",
     "test:admin-reports": "node scripts/testAdminReports.mjs",
     "test:order-traceability": "node scripts/testOrderTraceability.mjs",
     "test:store-order-source": "node scripts/testStoreOrderSource.mjs",
