@@ -737,7 +737,7 @@ Sin publicar. No necesita SICAR: lee el nodo de la pantalla de arriba.
 3. **Pantalla de caja**: la app ya existe y el reclamo ya marca su ticket (arriba). Falta que el conector escriba el nodo de la pantalla y el `displayId` de cada factura, crear las cuentas reales y probarla en la laptop de la Caja 3.
 4. **Cambio del cliente en SICAR** para facturas a Público en general, después del diagnóstico y con el visto bueno del contador.
 5. **Pedidos online** en `storeRewardsSync`: pasar a la fórmula 2 desde la activación, permitir saldo negativo en anulaciones y consultar `goldEarnRegistry` para no sumar dos veces.
-6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso.
+6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso. Ojo: las transacciones de `src/services/storeRewards.js` (pedidos online, canjes) vuelven a escribir la cuenta con `normalizeStoreRewardAccount`, que solo conserva los campos que conoce. Todo campo nuevo de la cuenta (como `goldExpiryNotice`, que ya está) debe agregarse ahí, o guardarse en un nodo aparte; si no, el siguiente pedido online lo borra.
 7. **Pantallas**: las de la tienda están hechas (arriba). Faltan Puntos por factura en Delivery Manager y el escáner en las apps Android e iPhone. Para encender en la tienda: desplegar la regla de `goldPendingInvoices` y publicar el cambio de `Permissions-Policy`.
 8. **Activación** por caja y métricas.
 
