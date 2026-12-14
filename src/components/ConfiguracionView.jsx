@@ -1,4 +1,4 @@
-import React, { startTransition, useEffect, useMemo, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { get, onValue, orderByChild, query, ref, startAt } from 'firebase/database';
 import { database } from '../firebase';
 import KitchenStaffAdminSection from './KitchenStaffAdminSection';
@@ -768,6 +768,8 @@ export default function ConfiguracionView({
   initialSection = '',
   navigationScope = 'all',
   username = '',
+  hideNavigation = false,
+  onSectionChange,
 }) {
   const isStoreMode = mode === 'store';
   const scopedStoreGroups = useMemo(
@@ -888,6 +890,19 @@ export default function ConfiguracionView({
       setSection('sucursales');
     }
   }, [isStoreMode, section]);
+
+  // Delivery Manager keeps the address in sync when a screen links to
+  // another section (for example, the storefront summary shortcuts).
+  const lastReportedSectionRef = useRef(section);
+  useEffect(() => {
+    if (lastReportedSectionRef.current === section) return;
+    lastReportedSectionRef.current = section;
+    if (isStoreMode && hideNavigation && section && section !== initialSection) {
+      onSectionChange?.(section);
+    }
+    // Only a section change made inside this view is reported.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
 
   useEffect(() => {
     if (!isStoreMode || !['resumen', 'catalogo', 'venta_por_cajas', 'categorias', 'recompensas', 'promos_tienda'].includes(section)) {
@@ -3035,7 +3050,7 @@ export default function ConfiguracionView({
           </div>
         )}
 
-        {isStoreMode && navigationScope === 'all' && (
+        {isStoreMode && !hideNavigation && navigationScope === 'all' && (
           <>
             <nav className="store-admin-primary-nav" aria-label="Modulos de Tienda Virtual">
               {scopedStoreGroups.map((group) => {
@@ -3062,7 +3077,7 @@ export default function ConfiguracionView({
           </>
         )}
 
-        {isStoreMode && activeStoreGroup?.sections.length > 1 && (
+        {isStoreMode && !hideNavigation && activeStoreGroup?.sections.length > 1 && (
           <nav className="store-admin-secondary-nav" aria-label={`Opciones de ${activeStoreGroup.desktopLabel}`}>
             {activeStoreGroup.sections.map((item) => (
               <button

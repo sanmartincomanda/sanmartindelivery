@@ -552,6 +552,53 @@
   display: none;
 }
 
+/* Frame regions. */
+.cm-filters-empty {
+  display: block;
+}
+
+.cm-main {
+  min-width: 0;
+  min-height: 0;
+}
+
+.cm-main > .cm-workspace {
+  height: 100%;
+}
+
+.cm-manager-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cm-manager-link:hover {
+  background: var(--sm-navy-2);
+}
+
+/* Existing screens: the page scrolls under a sticky top bar. */
+.sm-app[data-app="comanda"][data-layout="page"] {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.sm-app[data-app="comanda"][data-layout="page"] .cm-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 70;
+  min-height: var(--cm-topbar-h);
+}
+
 /* Phone: list only, detail opens over it; bottom navigation. */
 @media (max-width: 760px) {
   .sm-app[data-app="comanda"] {
@@ -567,6 +614,28 @@
     width: 42px;
     padding: 0;
     justify-content: center;
+  }
+
+  .cm-manager-link span {
+    display: none;
+  }
+
+  .cm-manager-link {
+    width: 42px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .sm-app[data-app="comanda"][data-layout="page"] .cm-topbar {
+    min-height: 56px;
+  }
+
+  .sm-app[data-app="comanda"][data-layout="page"] .cm-mobile-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 70;
   }
 
   .cm-workspace {
