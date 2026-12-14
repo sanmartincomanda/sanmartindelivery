@@ -139,4 +139,28 @@ for (const section of ['resumen', 'catalogo', 'venta_por_cajas', 'categorias', '
   });
 }
 
-console.log(`Internal routes: ${checks} checks passed (Comanda, Delivery Manager, roles, AdminTV links).`);
+// Puntos Gold, the cashier app, opens only on admintv /caja/ (and local hosts).
+{
+  const { CAJA_PATH, CAJA_ROLE, isCajaLocation, isCajaPath } = await import('../src/apps/internalRoutes.js');
+  const { canonicalCajaPath } = await import('../src/apps/caja/cajaRoute.js');
+  check(() => assert.equal(CAJA_PATH, '/caja/'));
+  check(() => assert.equal(CAJA_ROLE, 'gold_display'));
+  for (const path of ['/caja', '/caja/', '/CAJA', '/caja/algo']) {
+    check(() => assert.equal(isCajaPath(path), true, path));
+    check(() => assert.equal(isCajaLocation({ hostname: 'admintv.sanmartinsr.com', pathname: path }), true, path));
+    check(() => assert.equal(isCajaLocation({ hostname: 'localhost', pathname: path }), true, path));
+  }
+  for (const path of ['/', '/cajas', '/catalogo/cajas', '/comanda', '/inicio/resumen', '/cajachica']) {
+    check(() => assert.equal(isCajaLocation({ hostname: 'admintv.sanmartinsr.com', pathname: path }), false, path));
+  }
+  for (const hostname of ['tienda.sanmartinsr.com', 'cocina.sanmartinsr.com', 'driver.sanmartinsr.com', 'crm.sanmartinsr.com', 'sanmartinsr.com']) {
+    check(() => assert.equal(isCajaLocation({ hostname, pathname: '/caja/' }), false, hostname));
+  }
+  check(() => assert.equal(canonicalCajaPath('/caja'), '/caja/'));
+  check(() => assert.equal(canonicalCajaPath('/caja/'), '/caja/'));
+  // The existing landings and routes do not change.
+  check(() => assert.equal(getLandingPath('admin'), '/inicio/resumen'));
+  check(() => assert.equal(resolveInternalRoute('/catalogo/cajas', 'admin').screen, 'store:venta_por_cajas'));
+}
+
+console.log(`Internal routes: ${checks} checks passed (Comanda, Delivery Manager, roles, AdminTV links, Puntos Gold).`);

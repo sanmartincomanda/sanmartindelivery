@@ -4,6 +4,10 @@
  *   /comanda, /comanda/cocina, /comanda/nuevo   -> Comanda (operación diaria)
  *   /{grupo}/{herramienta}                      -> Delivery Manager
  *   /                                           -> landing page of the role
+ *   /caja/                                      -> Puntos Gold, the cashier app on the till
+ *                                                  laptop (role gold_display). src/main.jsx
+ *                                                  opens it before this app loads, so it is
+ *                                                  never a Comanda or Manager route.
  *
  * cocina.sanmartinsr.com keeps opening Cocina (Comanda in kitchen mode) on any
  * path. Hiding a screen is not a permission: Firebase rules and the Netlify
@@ -11,6 +15,9 @@
  *
  * Pure module (no React, no Firebase) so it can be tested with node.
  */
+
+export { CAJA_PATH, isCajaPath, isCajaLocation } from './caja/cajaRoute.js';
+export const CAJA_ROLE = 'gold_display';
 
 export const INTERNAL_ROLES = Object.freeze({
   ADMIN: 'admin',

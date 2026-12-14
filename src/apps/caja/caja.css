@@ -1,0 +1,963 @@
+/*
+ * Puntos Gold: the cashier app installed on the till laptop (/caja/).
+ * Same look as the approved preview (src/apps/preview-gold/goldPreview.css,
+ * cashier section): storefront retail tokens, Space Grotesk, 3 px focus.
+ * Loaded only with the /caja chunk, so no other app sees these rules.
+ */
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/tienda/fonts/space-grotesk-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+.gp-display * {
+  box-sizing: border-box;
+}
+
+.gp-display :is(button, a):focus-visible,
+.gp-caja-login :is(button, input):focus-visible {
+  outline: 3px solid var(--gp-blue, #0044c5);
+  outline-offset: 3px;
+}
+
+/* ================= Cashier display ================= */
+/* The "Puntos Gold" app installed on the till laptop, facing the customer:
+   the stage on the left, the day's tickets of the till on the right. */
+.gp-appwin {
+  --gp-blue: #0044c5;
+  --gp-ink: #142c3c;
+  --gp-muted: #586875;
+  --gp-line: #e1e6e9;
+  --gp-soft: #f5f7f8;
+  --gp-gold-surface: #f8f3e7;
+  --gp-gold-line: #e5d7b8;
+  --gp-gold-text: #614916;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--gp-bar, 0px));
+  min-height: 600px;
+  background: #fff;
+  color: var(--gp-ink);
+}
+
+.gp-appwin *,
+.gp-appwin *::before {
+  box-sizing: border-box;
+}
+
+/* Title bar of a maximized installed app (no address bar). */
+.gp-appwin__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding-left: 12px;
+  border-bottom: 1px solid var(--gp-line);
+  background: var(--gp-soft);
+  font: 400 13px/1 "Segoe UI", system-ui, sans-serif;
+}
+
+.gp-appwin__bar img {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.gp-appwin__name {
+  font-weight: 600;
+}
+
+.gp-appwin__place {
+  color: var(--gp-muted);
+}
+
+.gp-appwin__controls {
+  display: flex;
+  align-self: stretch;
+  margin-left: auto;
+}
+
+.gp-appwin__controls svg {
+  width: 46px;
+  height: 100%;
+  padding: 12px 18px;
+  fill: none;
+  stroke: var(--gp-muted);
+  stroke-width: 1;
+}
+
+/* Before installing: Edge with the page open. */
+.gp-appwin__bar.is-browser {
+  align-items: flex-end;
+  height: 38px;
+  background: #e9edf0;
+}
+
+.gp-browser__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 40px 0 12px;
+  border-radius: 8px 8px 0 0;
+  background: #fff;
+}
+
+.gp-browser__tab img {
+  border-radius: 0;
+}
+
+.gp-appwin__bar.is-browser .gp-appwin__controls {
+  align-self: flex-start;
+  height: 34px;
+}
+
+.gp-browser__toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--gp-line);
+  font: 400 13px/1 "Segoe UI", system-ui, sans-serif;
+}
+
+.gp-browser__url {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #f1f3f4;
+}
+
+.gp-browser__url svg,
+.gp-browser__install svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.gp-browser__install {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--gp-blue);
+  border-radius: 999px;
+  color: var(--gp-blue);
+  font-weight: 600;
+}
+
+/* First time: install steps. */
+.gp-setup {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: clamp(24px, 5vh, 48px) 24px;
+  font-family: "Space Grotesk", system-ui, sans-serif;
+}
+
+.gp-setup__intro img {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.gp-setup h1 {
+  margin: 16px 0 8px;
+  font-size: clamp(26px, 2.6vw, 34px);
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.gp-setup__intro p {
+  margin: 0;
+  max-width: 56ch;
+  color: var(--gp-muted);
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.gp-setup__steps {
+  display: grid;
+  gap: 18px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.gp-setup__steps li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 2px;
+  counter-increment: step;
+}
+
+.gp-setup__steps li::before {
+  content: counter(step);
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--gp-gold-line);
+  border-radius: 50%;
+  background: var(--gp-gold-surface);
+  color: var(--gp-gold-text);
+  font-weight: 600;
+}
+
+.gp-setup__steps b {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.gp-setup__steps span {
+  max-width: 60ch;
+  color: var(--gp-muted);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.gp-setup__notes {
+  display: grid;
+  gap: 6px;
+  margin: 28px 0 0;
+  padding: 14px 18px 14px 34px;
+  border-radius: 10px;
+  background: var(--gp-soft);
+  color: var(--gp-muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.gp-display {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  background: #fff;
+  color: var(--gp-ink);
+  font-family: "Space Grotesk", system-ui, sans-serif;
+}
+
+.gp-display button {
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gp-display__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px clamp(20px, 3vw, 40px);
+  border-bottom: 1px solid var(--gp-line);
+}
+
+.gp-display__brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+  font-size: clamp(16px, 1.6vw, 22px);
+}
+
+.gp-display__brand img {
+  width: 40px;
+  height: 40px;
+}
+
+.gp-display__brand .gold {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+}
+
+.gp-display__place {
+  color: var(--gp-muted);
+  font-size: clamp(14px, 1.4vw, 20px);
+}
+
+.gp-display__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 380px);
+  min-height: 0;
+}
+
+.gp-display__stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.gp-display__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(20px, 3.4vw, 56px);
+  padding: clamp(20px, 3vw, 48px);
+}
+
+.gp-display__qr {
+  padding: clamp(12px, 1.4vw, 20px);
+  border: 1px solid var(--gp-line);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.gp-display__qr svg {
+  display: block;
+  width: clamp(180px, min(26vw, 44vh), 420px);
+  height: auto;
+}
+
+.gp-display__stage.is-chosen .gp-display__qr svg {
+  width: clamp(170px, min(24vw, 36vh), 380px);
+}
+
+.gp-display__stage.is-chosen .gp-display__body {
+  padding-top: clamp(14px, 2vw, 28px);
+  padding-bottom: clamp(14px, 2vw, 28px);
+}
+
+.gp-display__stage.is-chosen .gp-display__body h1 {
+  margin-bottom: clamp(10px, 1.4vw, 20px);
+  font-size: clamp(24px, 2.6vw, 42px);
+}
+
+.gp-display__stage.is-chosen .gp-display__points b {
+  font-size: clamp(32px, 4vw, 64px);
+}
+
+.gp-display h1 {
+  margin: 0 0 clamp(14px, 2vw, 28px);
+  font-size: clamp(28px, 3.2vw, 52px);
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+
+.gp-display__facts {
+  display: grid;
+  gap: clamp(12px, 1.4vw, 18px);
+}
+
+.gp-display__points {
+  display: inline-grid;
+  gap: 2px;
+  justify-self: start;
+  padding: clamp(14px, 1.6vw, 22px) clamp(18px, 2vw, 28px);
+  border: 1px solid var(--gp-gold-line);
+  border-radius: 12px;
+  background: var(--gp-gold-surface);
+  color: var(--gp-gold-text);
+}
+
+.gp-display__points b {
+  font-size: clamp(38px, 5vw, 80px);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--gp-ink);
+}
+
+.gp-display__points span {
+  font-size: clamp(14px, 1.4vw, 20px);
+}
+
+.gp-display__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  color: var(--gp-muted);
+  font-size: clamp(15px, 1.5vw, 21px);
+}
+
+.gp-display__line b {
+  color: var(--gp-ink);
+  font-weight: 600;
+}
+
+.gp-display__hint {
+  font-size: clamp(13px, 1.2vw, 17px);
+}
+
+.gp-valid {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--gp-gold-line);
+  border-radius: 999px;
+  background: var(--gp-gold-surface);
+  color: var(--gp-gold-text);
+  font-weight: 600;
+}
+
+.gp-display__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px clamp(20px, 3vw, 40px) calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--gp-line);
+  color: var(--gp-muted);
+  font-size: clamp(13px, 1.2vw, 17px);
+}
+
+.gp-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gp-conn::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #12805c;
+}
+
+.gp-conn.is-off::before {
+  background: #b3121b;
+}
+
+.gp-display__time {
+  height: 4px;
+  background: var(--gp-line);
+}
+
+.gp-display__time span {
+  display: block;
+  height: 100%;
+  width: 62%;
+  background: #a2833e;
+}
+
+.gp-display__center {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 16px;
+  padding: 40px;
+  text-align: center;
+}
+
+.gp-display__center h1 {
+  margin: 0;
+  font-size: clamp(26px, 3.2vw, 48px);
+}
+
+.gp-display__center p {
+  margin: 0;
+  max-width: 40ch;
+  color: var(--gp-muted);
+  font-size: clamp(16px, 1.7vw, 22px);
+}
+
+.gp-display__check {
+  display: grid;
+  place-items: center;
+  width: clamp(72px, 7vw, 112px);
+  height: clamp(72px, 7vw, 112px);
+  border-radius: 50%;
+  background: var(--gp-gold-surface);
+  color: var(--gp-gold-text);
+}
+
+.gp-display__center .gp-display__facts-line {
+  max-width: 64ch;
+  color: var(--gp-ink);
+  font-size: clamp(15px, 1.5vw, 20px);
+  font-weight: 600;
+}
+
+.gp-display__check.is-online {
+  background: #eef3fd;
+  color: var(--gp-blue);
+}
+
+.gp-display__waiting-logo {
+  width: clamp(72px, 8vw, 112px);
+  height: clamp(72px, 8vw, 112px);
+  border-radius: 16px;
+  object-fit: cover;
+}
+
+.gp-display__center .gp-display__offline {
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: #fff3dc;
+  color: #7f4c00;
+  font-size: clamp(15px, 1.5vw, 20px);
+}
+
+/* ---------- Ticket chosen in the till ---------- */
+.gp-chosen {
+  flex: none;
+  padding: 10px clamp(20px, 3vw, 40px);
+  border-bottom: 1px solid var(--gp-line);
+  background: var(--gp-soft);
+}
+
+.gp-chosen__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.gp-chosen__row p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: clamp(15px, 1.4vw, 18px);
+}
+
+.gp-chosen__tag {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--gp-ink);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gp-chosen__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--gp-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--gp-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.gp-chosen__hint {
+  margin: 4px 0 0;
+  color: var(--gp-muted);
+  font-size: 13px;
+}
+
+.gp-chosen__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 10px;
+  background: #eef3fd;
+  color: #0b3a8f;
+  font-size: 15px;
+}
+
+.gp-chosen__notice button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--gp-blue);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* ---------- Tickets of the till ---------- */
+.gp-tickets {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--gp-line);
+  background: #fff;
+}
+
+.gp-tickets__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 4px;
+}
+
+.gp-tickets__head h2 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+
+.gp-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--gp-soft);
+}
+
+.gp-seg button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gp-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.gp-seg button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--gp-ink);
+  box-shadow: 0 1px 2px rgba(20, 44, 60, 0.14);
+}
+
+.gp-tickets__hint {
+  margin: 0;
+  padding: 0 16px 10px;
+  color: var(--gp-muted);
+  font-size: 13px;
+}
+
+.gp-tickets__notice {
+  margin: 0 16px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #eef3fd;
+  color: #0b3a8f;
+  font-size: 13px;
+}
+
+.gp-tickets__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-bottom: 1px solid var(--gp-line);
+}
+
+.gp-trow {
+  position: relative;
+}
+
+.gp-ticket {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "ref status"
+    "amount .";
+  align-items: center;
+  gap: 6px 10px;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 1px solid var(--gp-line);
+  background: #fff;
+  color: var(--gp-ink);
+  text-align: left;
+  user-select: none;
+}
+
+.gp-ticket:hover {
+  background: #fafbfc;
+}
+
+.gp-ticket[aria-pressed="true"] {
+  background: var(--gp-soft);
+  box-shadow: inset 3px 0 0 var(--gp-ink);
+}
+
+.gp-display .gp-ticket:focus-visible {
+  outline-offset: -3px;
+}
+
+.gp-ticket__ref {
+  grid-area: ref;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.gp-ticket__ref b {
+  font-size: 15px;
+}
+
+.gp-ticket small {
+  color: var(--gp-muted);
+  font-size: 12px;
+}
+
+.gp-ticket__amount {
+  grid-area: amount;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gp-ticket__amount small {
+  margin-left: 8px;
+}
+
+.gp-ticket .gp-tstatus {
+  grid-area: status;
+  justify-self: end;
+}
+
+.gp-ticket__show {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--gp-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--gp-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gp-ticket__show:hover {
+  border-color: var(--gp-ink);
+}
+
+.gp-tstatus {
+  display: inline-flex;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gp-tstatus.is-available { background: var(--gp-gold-surface); color: var(--gp-gold-text); }
+.gp-tstatus.is-claimed { background: #eaf5ef; color: #0f6b4b; }
+.gp-tstatus.is-expired { background: var(--gp-soft); color: var(--gp-muted); }
+.gp-tstatus.is-online { background: #eef3fd; color: var(--gp-blue); }
+.gp-tstatus.is-review { background: #fff3dc; color: #7f4c00; }
+
+@media (max-width: 900px) {
+  .gp-appwin {
+    height: auto;
+    min-height: calc(100dvh - var(--gp-bar, 0px));
+  }
+
+  .gp-display {
+    grid-template-rows: auto auto auto;
+  }
+
+  .gp-display__main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gp-tickets {
+    border-left: 0;
+    border-top: 1px solid var(--gp-line);
+  }
+
+  .gp-tickets__list {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 760px) {
+  .gp-display__body {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .gp-display__points {
+    justify-self: center;
+  }
+
+  .gp-display__line {
+    justify-content: center;
+  }
+
+  .gp-display__brand span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gp-display *
+  .gp-appwin * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ================= The installed app itself ================= */
+/* The window frame is the operating system's: the app fills the viewport. */
+.gp-caja {
+  height: 100dvh;
+  min-height: 100dvh;
+  font-family: "Space Grotesk", system-ui, sans-serif;
+}
+
+.gp-caja button {
+  font: inherit;
+}
+
+.gp-qr {
+  display: block;
+  width: clamp(180px, min(26vw, 44vh), 420px);
+  height: auto;
+}
+
+.gp-caja-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px clamp(16px, 2.4vw, 32px);
+  background: #fff3dc;
+  color: #7f4c00;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid #f1dcae;
+}
+
+.gp-tickets__empty {
+  margin: 12px 18px;
+  color: var(--gp-muted);
+  font-size: 14px;
+}
+
+.gp-caja-message,
+.gp-caja-login {
+  flex: 1 1 auto;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.gp-caja-message img,
+.gp-caja-login img {
+  width: 96px;
+  height: 96px;
+  border-radius: 20px;
+  object-fit: cover;
+}
+
+.gp-caja-message h1,
+.gp-caja-login h1 {
+  margin: 0;
+  font-size: clamp(24px, 2.6vw, 34px);
+  letter-spacing: -0.035em;
+  color: var(--gp-ink);
+}
+
+.gp-caja-message p,
+.gp-caja-login > p {
+  margin: 0;
+  max-width: 46ch;
+  color: var(--gp-muted);
+  font-size: 16px;
+}
+
+.gp-caja-login form {
+  display: grid;
+  gap: 14px;
+  width: min(360px, 100%);
+  margin-top: 8px;
+  text-align: left;
+}
+
+.gp-caja-login label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--gp-ink);
+}
+
+.gp-caja-login input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--gp-line);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--gp-ink);
+  background: #fff;
+}
+
+.gp-caja-login button[type="submit"] {
+  min-height: 48px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--gp-blue);
+  color: #fff;
+  font-weight: 700;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.gp-caja-login button[disabled] {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.gp-caja-error {
+  margin: 0;
+  color: #b3261e;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.gp-caja-secondary {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--gp-line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--gp-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .gp-caja {
+    height: auto;
+  }
+}
