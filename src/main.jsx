@@ -3,6 +3,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./index.css";
 import StoreLaunch from './components/storefront/StoreLaunch';
+import { canonicalCajaPath, isCajaLocation } from "./apps/caja/cajaRoute.js";
 
 const CHUNK_RECOVERY_FLAG = "sanmartin_chunk_recovery_once";
 const INTERNAL_APP_HOSTS = new Set([
@@ -94,7 +95,12 @@ if (typeof window !== "undefined") {
 }
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
-const publicStore = shouldLoadPublicStore();
+// Puntos Gold, the cashier app installed on the till laptop: admintv /caja/ only.
+const cajaApp = typeof window !== "undefined" && !["android", "ios"].includes(import.meta.env.MODE) && isCajaLocation(window.location);
+if (cajaApp && canonicalCajaPath(window.location.pathname) !== window.location.pathname) {
+  window.history.replaceState(window.history.state, "", `${canonicalCajaPath(window.location.pathname)}${window.location.search}${window.location.hash}`);
+}
+const publicStore = !cajaApp && shouldLoadPublicStore();
 
 function ApplicationFrame({ App, failed = false }) {
   const content = App ? <App /> : <StartupScreen failed={failed} />;
@@ -147,8 +153,9 @@ root.render(
 // TiendaVirtualView. scripts/testEntryCss.mjs checks the built files for this.
 const loadPublicStore = () => import("./PublicStoreApp.jsx");
 const loadInternalApps = () => import("@app-entry");
+const loadCajaApp = () => import("./apps/caja/CajaApp.jsx");
 
-const applicationModule = (publicStore ? loadPublicStore : loadInternalApps)();
+const applicationModule = (cajaApp ? loadCajaApp : publicStore ? loadPublicStore : loadInternalApps)();
 
 applicationModule
   .then(({ default: App }) => {

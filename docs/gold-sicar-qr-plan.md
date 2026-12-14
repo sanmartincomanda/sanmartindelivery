@@ -237,12 +237,7 @@ Los descuentos de encabezado se tratan según V1/V4. El conector calcula los pun
 
 **Dónde se configura.** En el administrador: Delivery Manager › Fidelización › Miembro Gold › **Puntos por factura**, o AdminTV si todavía no está separado. Desde ahí se crea un monitor por sucursal y caja, con su cuenta propia.
 
-**La cuenta del monitor** tiene el rol nuevo `gold_display`, con `displayId`. Solo puede:
-
-- leer `goldDisplays/{displayId}`;
-- escribir `goldDisplays/{displayId}/heartbeat`.
-
-No ve pedidos, clientes ni saldos.
+**La cuenta del monitor** tiene el rol nuevo `gold_display`, con `displayId`. Solo puede leer `goldDisplays/{displayId}`. **No escribe nada** en Firebase: el ticket elegido en la caja queda solo en la app, y el estado de conexión lo da `lastConnectorSyncAt`, que escribe el conector. No ve pedidos, clientes ni saldos.
 
 **Una app instalada en la laptop de la caja (decisión 12b).** La pantalla de caja es la app web "Puntos Gold", instalada desde Edge o Chrome. No es una pestaña del navegador ni un programa de Windows aparte.
 
@@ -311,6 +306,46 @@ Ninguna se salta en silencio.
 - Nada de esto muestra datos personales.
 
 **Vigencia del QR.** Es independiente del monitor: 24 horas desde que se genera (decisión 2). El cliente que abrió el QR y está iniciando sesión puede terminar aunque la pantalla ya muestre otra venta. Una venta nueva nunca cambia el monto ni el destino de un QR anterior, porque cada token apunta a una sola factura.
+
+### Nodo de la pantalla (contrato con el conector)
+
+La app "Puntos Gold" solo lee `goldDisplays/{displayId}`. Lo escribe el conector de esa caja (decisión 17); el reclamo lo actualiza la función `gold-invoice` o el conector. Las reglas ya existen: lo lee solo la cuenta `gold_display` con ese `displayId`, y nadie lo escribe desde un navegador.
+
+```
+goldDisplays/{displayId}
+  label                 "Granada · Caja 3"             texto del encabezado
+  branchId, tillId      "granada", "3"
+  programEnabled        true | false                   copia de goldInvoiceSettings para esta caja
+  lastConnectorSyncAt   ms, hora del servidor          última lectura de SICAR (pie de pantalla)
+  current               invoiceId | null               la factura que la pantalla muestra sola
+  queue                 { 1: invoiceId, 2: ... }       en espera, la más vieja primero (también vale un arreglo)
+  tickets/{invoiceId}
+    ref                 "48236"                        caja y folio, o ven_id hasta confirmar V1
+    soldAt              ms                             hora de la venta
+    eligibleAmount      1186.5                         subtotal elegible, fórmula 2
+    points              118
+    status              available | claimed | expired | online | review | voided
+    token               solo mientras status = available
+    generatedAt         ms, hora del servidor
+    expiresAt           ms (generatedAt + 24 h)
+    recovered           true si se detectó al reconectar (decisión 8)
+    recoveredAt         ms
+    orderRef            "GR-131", solo en facturas de pedidos online
+    claimedAt           ms
+```
+
+- **El QR es** `https://tienda.sanmartinsr.com/gold/factura#t=<token>`. Es la misma dirección que lee la página de reclamo de la tienda. El token va después de `#`, así que el navegador nunca lo envía a un servidor.
+- **Sin datos personales:** ni nombre, ni teléfono, ni correo, ni código de cliente, ni saldo. La app lee solo los campos de arriba e ignora cualquier otro.
+- **Estados de la sección anterior:** `queued`, `showing` y `opened` se escriben como `available`; `missed` se escribe como `available` con `recovered: true`. Un estado desconocido, o `available` sin token, se muestra como En revisión. Si pasa `expiresAt` según la hora del servidor, la app lo muestra como Vencido aunque el conector todavía no lo haya cambiado.
+- **El conector:**
+  - pone cada factura elegible nueva en `tickets`; si `current` está libre (vacío, o su factura ya no está disponible) la pone en `current`, y si no, al final de `queue`;
+  - maneja los tiempos de la sección anterior (mínimo en pantalla, pasar a la siguiente de `queue`, espera) cambiando `current` y `queue`;
+  - nunca pone en `current` una factura recuperada al reconectar;
+  - deja en `tickets` solo las de hoy y ayer (hora de Managua) y borra las más viejas;
+  - actualiza `lastConnectorSyncAt` en cada lectura, aunque no haya ventas (por ejemplo cada 30 segundos);
+  - en una anulación pone `status: voided` o borra el ticket: la app lo saca de la lista y de la pantalla.
+- **Al reclamar,** quien acredita pone `status: claimed`, `claimedAt` y borra `token`, en la misma escritura. La pantalla muestra "Puntos acreditados" 4 segundos y pasa sola a la siguiente de la cola, aunque el conector todavía no haya cambiado `current`. **Esto falta en la función `gold-invoice`**, que hoy no toca `goldDisplays`.
+- **Descargas:** un listener por pantalla sobre un nodo chico (dos días de una caja). Ninguna consulta global.
 
 ---
 
@@ -670,11 +705,29 @@ Local y apagado, como la etapa anterior. Con `goldInvoiceSettings.enabled` en fa
   - `npm run test:gold-invoice` suma `status` (apagado, encendido, sin datos de más, sin efectos) y la regla de `goldPendingInvoices`;
   - `npm run test:gold-tienda`, nueva: el navegador contra una compilación QA de la tienda y los emuladores (`firebase.gold-tienda-test.json`, proyecto `demo-gold-tienda`, puertos 19360 a 19363). Cubre apagado (la página lo dice; el inicio no llama a la función; Miembro Gold queda como antes), vista previa, inicio de sesión, reclamo y saldo, Miembro Gold nuevo y detalle, el mismo QR otra vez, vencido, pedido en línea, de otro cliente, desconocido y el escáner con y sin detector. La función corre en el mismo proceso con el emulador; nada sale a producción.
 
+### Hecho: app de caja "Puntos Gold" (rama `feature/gold-caja-pwa`, local)
+
+Sin publicar. No necesita SICAR: lee el nodo de la pantalla de arriba.
+
+- **Ruta** `admintv.sanmartinsr.com/caja/` (`src/apps/caja/`). Se carga en su propio paquete; la tienda y las otras rutas no cambian. Con una cuenta `gold_display` abre la pantalla de su caja; con cualquier otra cuenta dice "Esta pantalla es solo para la caja".
+- **Pantalla** como la vista previa aprobada: QR automático de la factura nueva, lista Hoy/Ayer, elegir con doble clic, Enter o Mostrar, aviso de factura nueva, "Puntos acreditados" 4 segundos, vuelve sola después de 3 minutos sin uso, mensajes de los estados sin QR, aviso "Sin conexión" con la última lista y "Puntos por factura está apagado".
+- **App instalable** solo en `/caja/`: manifiesto "Puntos Gold" (pantalla completa, con ventana como respaldo), íconos del logo Miembro Gold, service worker que guarda solo el armazón (nunca tokens ni facturas) y pantalla siempre encendida.
+- **Cuentas de pantalla:** `scripts/goldDisplayAccount.mjs` crea el usuario `<usuario>@caja.auth.sanmartinsr.local` y su `userRoles` (`role: gold_display`, `displayId`). Por ahora **solo funciona con los emuladores**; la contraseña se pasa en `GOLD_DISPLAY_PASSWORD`, nunca en la línea de comandos:
+
+  ```
+  GOLD_DISPLAY_PASSWORD=... firebase emulators:exec --only auth,database --project demo-comanda \
+    --config firebase.gold-caja-test.json \
+    "node scripts/goldDisplayAccount.mjs --username granada-caja3 --display granada_caja3"
+  ```
+
+  Crear las cuentas reales necesita autorización del dueño.
+- **Pruebas:** `npm run test:gold-caja` con el emulador (`firebase.gold-caja-test.json`, puertos 19370 a 19373) y Playwright. Simula al conector con el Admin SDK y lee el QR de la pantalla con un decodificador.
+
 ### Pendiente
 
 1. **Diagnóstico de Granada** (informe de `sicarGoldDiagnostico.mjs`) y usuario de solo lectura en la PC de SICAR.
 2. **Conector** en el integrador: detectar facturas, generar el token, pasar las líneas a la fórmula 2, revisar anulaciones y devoluciones y llamar a las ayudas de arriba. Modo sombra en diciembre. Hay que decidir cómo escribe en Firebase: el integrador hoy usa una cuenta de servicio con el SDK del navegador, y estas reglas solo permiten el Admin SDK.
-3. **Pantalla de caja**: cuentas `gold_display`, cola y lista de tickets con doble clic.
+3. **Pantalla de caja**: la app ya existe (arriba). Falta que el conector escriba el nodo de la pantalla, que el reclamo lo actualice, crear las cuentas reales y probarla en la laptop de la Caja 3.
 4. **Cambio del cliente en SICAR** para facturas a Público en general, después del diagnóstico y con el visto bueno del contador.
 5. **Pedidos online** en `storeRewardsSync`: pasar a la fórmula 2 desde la activación, permitir saldo negativo en anulaciones y consultar `goldEarnRegistry` para no sumar dos veces.
 6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso.

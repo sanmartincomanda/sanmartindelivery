@@ -1,0 +1,19 @@
+{
+  "id": "/caja/",
+  "name": "Puntos Gold",
+  "short_name": "Puntos Gold",
+  "description": "QR de Miembro Gold de cada factura, en la pantalla de la caja.",
+  "lang": "es-NI",
+  "start_url": "/caja/",
+  "scope": "/caja/",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#ffffff",
+  "theme_color": "#142c3c",
+  "icons": [
+    { "src": "/caja/icons/puntos-gold-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/caja/icons/puntos-gold-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/caja/icons/puntos-gold-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

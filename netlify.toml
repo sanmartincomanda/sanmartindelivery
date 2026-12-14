@@ -62,6 +62,30 @@
   [headers.values]
     Cache-Control = "no-cache, no-store, must-revalidate"
 
+# Puntos Gold, the cashier app installed on the till laptop (admintv /caja/).
+# The page, its service worker and its manifest are always revalidated so each
+# publication reaches the till.
+[[headers]]
+  for = "/caja"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/caja/"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/caja/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/caja/manifest.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+    Cache-Control = "no-cache"
+
 [[headers]]
   for = "/tienda/categorias/*"
   [headers.values]

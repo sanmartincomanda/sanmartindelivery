@@ -32,6 +32,7 @@
     "test:gold-code128": "node --test scripts/testCode128.mjs",
     "test:gold-invoice": "node scripts/testGoldInvoice.mjs",
     "test:gold-tienda": "node scripts/testGoldTienda.mjs",
+    "test:gold-caja": "node scripts/testGoldCaja.mjs",
     "test:admin-reports": "node scripts/testAdminReports.mjs",
     "test:order-traceability": "node scripts/testOrderTraceability.mjs",
     "test:store-order-source": "node scripts/testStoreOrderSource.mjs",
@@ -87,6 +88,7 @@
     "firebase": "^12.6.0",
     "firebase-admin": "^14.1.0",
     "leaflet": "1.9.4",
+    "qrcode-generator": "^2.0.4",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "xlsx": "^0.18.5"
@@ -96,6 +98,7 @@
     "@capacitor/cli": "^8.4.2",
     "@vitejs/plugin-react": "^4.5.2",
     "jsdom": "^26.1.0",
+    "jsqr": "^1.4.0",
     "sharp": "0.32.6",
     "vite": "^5.4.19"
   }
