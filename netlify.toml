@@ -6,6 +6,11 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
+# Miembro Gold points expiry: every hour at :17 (UTC). It does nothing while
+# goldInvoiceSettings.expiry.enabled is false (the default).
+[functions."gold-expiry"]
+  schedule = "17 * * * *"
+
 [images]
   remote_images = [
     "https:\\/\\/firebasestorage\\.googleapis\\.com\\/.*",

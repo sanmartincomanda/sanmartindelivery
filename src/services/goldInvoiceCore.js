@@ -13,6 +13,7 @@ export const GOLD_PATHS = {
   connectorState: 'goldConnectorState',
   displays: 'goldDisplays',
   limits: 'goldInvoiceLimits',
+  expiryJob: 'goldExpiryJob',
   accounts: 'storeRewardAccounts',
   transactions: 'storeRewardTransactions',
   storeUsers: 'storeUsers',
@@ -346,24 +347,32 @@ export const addMonthsManagua = (timestamp, months) => {
   return shifted - MANAGUA_OFFSET_MS;
 };
 
-// Last time the customer earned points, online or in store. An invoice whose
-// points were fully taken back (annulment or full return) does not count.
+// Last time the customer earned points, online or in store, or got a manual
+// positive adjustment (goldLastManualEarnAt). An invoice whose points were
+// fully taken back (annulment or full return) does not count, and a cancelled
+// online order no longer has its record.
 export const resolveLastEarnAt = (account = {}) =>
-  Object.values(account?.earnedOrderPoints || {}).reduce(
-    (latest, record) => (heldInvoicePoints(record) > 0 ? Math.max(latest, Number(record?.awardedAt) || 0) : latest),
-    0
+  Math.max(
+    Object.values(account?.earnedOrderPoints || {}).reduce(
+      (latest, record) => (heldInvoicePoints(record) > 0 ? Math.max(latest, Number(record?.awardedAt) || 0) : latest),
+      0
+    ),
+    Math.max(0, Number(account?.goldLastManualEarnAt) || 0)
   );
 
 // Inactivity counts from the last earn, never from before activation. After
 // `inactivityMonths`, each month takes `monthlyPoints`, stopping at 0. A
 // period that comes due with nothing to take is still consumed. `state` is
-// what an earlier run recorded: { anchorAt, appliedPeriods }.
+// what an earlier run recorded: { anchorAt, appliedPeriods }. Periods that came
+// due before `notBefore` (while expiry was switched off) are consumed without
+// taking anything, so switching it on never takes several months at once.
 export const computeExpirySchedule = ({
   now = Date.now(),
   account = {},
   activationAt = 0,
   settings = DEFAULT_GOLD_INVOICE_SETTINGS.expiry,
   state = {},
+  notBefore = 0,
 } = {}) => {
   const inactivityMonths = toPositiveInt(settings?.inactivityMonths, 3);
   const monthlyPoints = toPositiveInt(settings?.monthlyPoints, 100);
@@ -378,7 +387,7 @@ export const computeExpirySchedule = ({
   let period = alreadyApplied + 1;
   if (anchorAt > 0) {
     while (dueAt(period) <= now && period <= alreadyApplied + 120) {
-      const points = Math.min(monthlyPoints, remaining);
+      const points = dueAt(period) < (Number(notBefore) || 0) ? 0 : Math.min(monthlyPoints, remaining);
       remaining -= points;
       deductions.push({ period, dueAt: dueAt(period), points, key: `exp_${anchorAt}_${period}` });
       period += 1;
@@ -397,5 +406,73 @@ export const computeExpirySchedule = ({
     warningAt,
     shouldWarn: balanceAfter > 0 && warningAt > 0 && now >= warningAt && now < nextDueAt,
     warnPoints: Math.min(monthlyPoints, Math.max(0, balanceAfter)),
+  };
+};
+
+export const GOLD_EXPIRY_TRANSACTION_TYPE = 'expired';
+
+const hasHolds = (account = {}) =>
+  Boolean(account?.holds && typeof account.holds === 'object' && Object.keys(account.holds).length > 0);
+
+// One run of the expiry job on one account record. Pure: returns the record to
+// write. Deductions due now are taken from the available balance (never from
+// holds, never below 0) and kept in goldExpiryState.unrecorded until their
+// "Vencimiento" movements exist, so a run cut in the middle is completed by
+// the next one. goldExpiryCheckAt says when the job must look at the account
+// again: the warning, then each due date while there are points to take. An
+// account with nothing to take and no holds leaves the index; earning points,
+// a manual addition or a released reservation puts it back.
+export const planGoldExpiry = ({
+  account = {},
+  now = Date.now(),
+  activationAt = 0,
+  settings = DEFAULT_GOLD_INVOICE_SETTINGS.expiry,
+  notBefore = 0,
+} = {}) => {
+  const previous = account?.goldExpiryState && typeof account.goldExpiryState === 'object' ? account.goldExpiryState : {};
+  const schedule = computeExpirySchedule({ now, account, activationAt, settings, state: previous, notBefore });
+  const unrecorded = { ...(previous.unrecorded && typeof previous.unrecorded === 'object' ? previous.unrecorded : {}) };
+  let running = Math.trunc(Number(account?.pointsBalance) || 0);
+  const applied = [];
+  schedule.deductions.forEach((entry) => {
+    if (!(entry.points > 0)) return;
+    const balanceBefore = running;
+    running -= entry.points;
+    unrecorded[entry.key] = {
+      points: entry.points,
+      period: entry.period,
+      dueAt: entry.dueAt,
+      anchorAt: schedule.anchorAt,
+      balanceBefore,
+      balanceAfter: running,
+      appliedAt: now,
+    };
+    applied.push(entry.key);
+  });
+  let nextCheckAt = 0;
+  if (schedule.anchorAt > 0) {
+    if (schedule.balanceAfter > 0) nextCheckAt = now < schedule.warningAt ? schedule.warningAt : schedule.nextDueAt;
+    else if (hasHolds(account)) nextCheckAt = schedule.nextDueAt;
+  }
+  const pending = Object.keys(unrecorded).length > 0;
+  return {
+    schedule,
+    applied,
+    unrecorded,
+    nextCheckAt,
+    notice: schedule.shouldWarn ? { at: schedule.nextDueAt, points: schedule.warnPoints } : null,
+    account: {
+      ...account,
+      pointsBalance: schedule.balanceAfter,
+      goldExpiryState: {
+        anchorAt: schedule.nextState.anchorAt,
+        appliedPeriods: schedule.nextState.appliedPeriods,
+        ...(pending ? { unrecorded } : {}),
+      },
+      goldExpiryNotice: schedule.shouldWarn ? { at: schedule.nextDueAt, points: schedule.warnPoints } : null,
+      // While movements are missing the account stays due, so the next run writes them.
+      goldExpiryCheckAt: pending ? now : nextCheckAt || null,
+      ...(applied.length > 0 ? { updatedAt: now } : {}),
+    },
   };
 };

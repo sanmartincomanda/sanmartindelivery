@@ -7,6 +7,7 @@ import {
 import { buildSicarCustomerTextFields } from './sicarCustomerFields.mjs';
 import { calculateOrderProductDiscount, getDiscountedProductLines } from '../src/services/orderProductDiscount.js';
 import { applySicarProductDiscount, buildCouponRepricingSql, COUPON_PRICES_FOOTER, needsCouponRepricing, resolveSicarCustomerQuote } from './sicarCouponPricing.mjs';
+import { buildGoldOnlineBasis } from '../src/services/goldOnlineRewards.js';
 import {
   buildStoreRewardRedemptionTextLines,
   normalizeStoreRewardRedemption,
@@ -1917,8 +1918,10 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
         dc.importeCon,
         COALESCE(dc.descPorcentaje, 0),
         COALESCE(dc.descTotal, 0),
-        COALESCE(tax.impIds, '')
+        COALESCE(tax.impIds, ''),
+        COALESCE(art.servicio, 0)
       FROM detallecot dc
+      LEFT JOIN articulo art ON art.art_id = dc.art_id
       LEFT JOIN (
         SELECT
           cot_id,
@@ -1990,6 +1993,8 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
         discountPercent,
         discountTotal,
         impIds: parseImpIds(parts[15]),
+        // articulo.servicio: 0 is a physical product (Miembro Gold formula 2).
+        service: Number(parts[16] || 0) !== 0,
       };
     });
 
@@ -2195,6 +2200,9 @@ export function createSicarQuoteSyncManager({ runMysqlQuery, sqlEscape, branchId
         customerUpdateRevision,
         customerUpdatePending:
           customerVisibleChange || Boolean(order?.sicarQuote?.customerUpdatePending),
+        // IVA-free base for Miembro Gold formula 2, used only for orders placed
+        // from the activation (storeRewardsSync). Inert data before that.
+        goldBasis: buildGoldOnlineBasis(quote, { isDeliveryCode: isDeliveryServiceCode }),
       },
     };
   };

@@ -2,10 +2,12 @@ import {
   get,
   onChildAdded,
   onChildChanged,
+  onValue,
   orderByKey,
   orderByChild,
   query,
   ref,
+  runTransaction,
   startAt,
   update,
 } from 'firebase/database';
@@ -33,6 +35,13 @@ import {
   getAuthenticatedFirebaseDatabase,
 } from './firebaseScriptAuth.mjs';
 import { auditStoreRewardReservations } from './storeRewardReservationAudit.mjs';
+import { GOLD_PATHS, normalizeGoldInvoiceSettings } from '../src/services/goldInvoiceCore.js';
+import {
+  goldOrderPurchaseKey,
+  isGoldOnlineOrder,
+  isSafeOrderKey,
+  readOnlineGoldBasis,
+} from '../src/services/goldOnlineRewards.js';
 
 const STORE_CHANNEL = 'tienda_virtual';
 const STORE_ORDERS_PATH = 'orders';
@@ -40,6 +49,11 @@ const ORDER_LOOKBACK_DAYS = 60;
 const DATE_WATCH_INTERVAL_MS = 60 * 1000;
 const HOLD_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
 const HISTORY_RECONCILE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const GOLD_SETTINGS_CACHE_MS = 60 * 1000;
+// Set on an order whose online points went to the in-store QR of the same purchase.
+const ALREADY_EARNED_IN_STORE = 'already_earned_in_store';
+
+const isPermissionDenied = (error) => /permission[_ ]denied/i.test(String(error?.code || error?.message || error || ''));
 
 const normalizeText = (value = '') =>
   String(value || '')
@@ -87,6 +101,9 @@ export function createStoreRewardsSyncManager({
   onArchivedOrderUpdated,
   databaseInstance = getAuthenticatedFirebaseDatabase(),
   authenticate = ensureAuthenticatedFirebaseSession,
+  // Tests pass a fixed clock; otherwise the PC clock corrected by Firebase's
+  // server offset, because the SICAR PC clock may be wrong (plan, section 14).
+  clock = null,
 } = {}) {
   const database = databaseInstance;
   const state = {
@@ -111,6 +128,8 @@ export function createStoreRewardsSyncManager({
     lastHistoryCandidateCount: 0,
     lastHistoryRepairedCount: 0,
     lastHistoryRepairs: [],
+    goldSettingsError: '',
+    goldActivationAt: 0,
   };
 
   let unsubscribeAdded = null;
@@ -140,6 +159,80 @@ export function createStoreRewardsSyncManager({
   const loadRewardSettings = async () => {
     const snapshot = await get(ref(database, STORE_REWARD_SETTINGS_PATH));
     return normalizeStoreRewardSettings(snapshot.val());
+  };
+
+  let serverOffsetMs = 0;
+  let unsubscribeServerOffset = null;
+  const serverNow = () => {
+    if (typeof clock === 'function') return Number(clock());
+    if (!unsubscribeServerOffset) {
+      unsubscribeServerOffset = onValue(
+        ref(database, '.info/serverTimeOffset'),
+        (snapshot) => {
+          serverOffsetMs = Number(snapshot.val()) || 0;
+        },
+        () => {}
+      );
+    }
+    return Date.now() + serverOffsetMs;
+  };
+
+  // Miembro Gold settings, for activationAt. Until the Gold rules are deployed
+  // this account cannot read them: online orders then keep today's rules and
+  // the bridge status shows goldSettingsError. Any other error stops the sync
+  // (it is retried), so a passing failure never credits with the wrong formula.
+  let goldSettingsCache = { at: 0, value: null };
+  const loadGoldSettings = async () => {
+    const startedAt = Date.now();
+    if (goldSettingsCache.value && startedAt - goldSettingsCache.at < GOLD_SETTINGS_CACHE_MS) {
+      return goldSettingsCache.value;
+    }
+    let value;
+    try {
+      value = normalizeGoldInvoiceSettings((await get(ref(database, GOLD_PATHS.settings))).val());
+      state.goldSettingsError = '';
+    } catch (error) {
+      if (!isPermissionDenied(error)) throw error;
+      state.goldSettingsError = String(error?.message || error);
+      value = normalizeGoldInvoiceSettings(null);
+    }
+    state.goldActivationAt = value.activationAt;
+    goldSettingsCache = { at: startedAt, value };
+    return value;
+  };
+
+  // One purchase earns once (plan, section 7). The order takes
+  // goldEarnRegistry/order_{orderKey} before crediting; an in-store invoice
+  // linked to the order takes the same entry from the gold-invoice function.
+  // A transaction that starts from an empty cache always asks the server, so
+  // only a value the server holds can make it stop.
+  const claimOnlinePurchase = async ({ orderKey, userKey, now }) => {
+    const purchaseKey = goldOrderPurchaseKey(orderKey);
+    const result = await runTransaction(ref(database, `${GOLD_PATHS.registry}/${purchaseKey}`), (current) => {
+      if (current == null) {
+        return {
+          purchaseKey,
+          orderKey,
+          uid: userKey,
+          source: 'online',
+          state: 'crediting',
+          createdAt: now,
+          updatedAt: now,
+        };
+      }
+      return undefined;
+    });
+    const entry = result.snapshot.val() || {};
+    return { ours: entry.source === 'online', entry };
+  };
+
+  const markOnlinePurchase = async (orderKey, patch) => {
+    try {
+      await update(ref(database, `${GOLD_PATHS.registry}/${goldOrderPurchaseKey(orderKey)}`), patch);
+    } catch (error) {
+      // The account already holds the truth; the registry state is for audits.
+      state.lastError = `Registro Gold del pedido ${orderKey}: ${String(error?.message || error)}`;
+    }
   };
 
   const syncOrderRewards = async (orderKey, order = {}, sourcePath = STORE_ORDERS_PATH) => {
@@ -231,35 +324,90 @@ export function createStoreRewardsSyncManager({
       }
     }
 
+    const rewardStatus = String(order.rewardPoints?.status || '').trim().toLowerCase();
+    const earnedInStore = rewardStatus === ALREADY_EARNED_IN_STORE;
     if (isStoreRewardCreditReadyOrder(order) && !isCanceledStoreOrder(order)) {
-      const finalAmount = resolveStoreRewardOrderFinalAmount(order);
+      // Orders placed from the Miembro Gold activation: formula 2 on the
+      // IVA-free basis that the quote sync stored with the final quote.
+      const goldOrder =
+        settings.enabled === true &&
+        order.totalAproximado === false &&
+        order.rewardPoints?.awarded !== true &&
+        !earnedInStore &&
+        isSafeOrderKey(orderKey) &&
+        isGoldOnlineOrder(order, await loadGoldSettings());
+      const goldBasis = goldOrder ? readOnlineGoldBasis(order) : null;
+      const finalAmount = goldOrder ? Number(goldBasis?.eligibleAmount || 0) : resolveStoreRewardOrderFinalAmount(order);
+      const goldDetails = goldOrder ? { formulaVersion: Number(goldBasis?.formulaVersion || 2) } : {};
       const shouldCredit =
         settings.enabled === true &&
         Number(finalAmount || 0) > 0 &&
         order.totalAproximado === false &&
-        order.rewardPoints?.awarded !== true;
+        order.rewardPoints?.awarded !== true &&
+        !earnedInStore;
 
-      if (shouldCredit) {
+      if (goldOrder && !goldBasis) {
+        // Never credit a formula 2 order with the old base: wait for the quote
+        // sync of its branch to store the basis (the order then changes again).
+        if (order.rewardPoints?.waitingFor !== 'gold_basis') {
+          rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`] = {
+            ...(order.rewardPoints || {}),
+            status: 'pending',
+            waitingFor: 'gold_basis',
+            formulaVersion: 2,
+            updatedAt: nowIso,
+          };
+          archivedOrderPatch.rewardPoints = rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`];
+          rewardPointsUpdated = true;
+        }
+      } else if (shouldCredit) {
         const earnedPoints = calculateEarnedRewardPoints(finalAmount, settings);
-        if (earnedPoints > 0) {
+        const creditTime = serverNow();
+        const purchase = goldOrder && earnedPoints > 0
+          ? await claimOnlinePurchase({ orderKey, userKey: cleanUserKey, now: creditTime })
+          : { ours: true };
+        if (!purchase.ours) {
+          // An in-store invoice of this purchase already earned the points.
+          rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`] = {
+            ...(order.rewardPoints || {}),
+            ...goldDetails,
+            status: ALREADY_EARNED_IN_STORE,
+            awarded: false,
+            reversed: false,
+            points: 0,
+            basedOnTotal: Number(finalAmount || 0),
+            invoiceId: String(purchase.entry?.invoiceId || ''),
+            waitingFor: null,
+            updatedAt: nowIso,
+          };
+          archivedOrderPatch.rewardPoints = rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`];
+          rewardPointsUpdated = true;
+        } else if (earnedPoints > 0) {
           const earnedResult = await applyStoreRewardEarnedPoints({
             userKey: cleanUserKey,
             orderKey,
             points: earnedPoints,
             note: 'Puntos acreditados al enviar el pedido con total final actualizado.',
             databaseInstance: database,
+            now: creditTime,
+            details: goldOrder ? { ...goldDetails, eligibleAmount: finalAmount } : {},
           });
 
           if (earnedResult.applied || earnedResult.reason === 'already_applied') {
             const creditedPoints = Number(earnedResult.points || earnedPoints);
+            if (goldOrder) {
+              await markOnlinePurchase(orderKey, { state: 'credited', points: creditedPoints, updatedAt: creditTime });
+            }
             rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`] = {
               ...(order.rewardPoints || {}),
+              ...goldDetails,
               status: 'awarded',
               awarded: true,
               reversed: false,
               points: creditedPoints,
               basedOnTotal: Number(finalAmount || 0),
               transactionKey: earnedResult.transactionKey,
+              waitingFor: null,
               awardedAt: nowIso,
               updatedAt: nowIso,
             };
@@ -270,11 +418,13 @@ export function createStoreRewardsSyncManager({
         } else {
           rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`] = {
             ...(order.rewardPoints || {}),
+            ...goldDetails,
             status: 'not_eligible',
             awarded: false,
             reversed: false,
             points: 0,
             basedOnTotal: Number(finalAmount || 0),
+            waitingFor: null,
             updatedAt: nowIso,
           };
           archivedOrderPatch.rewardPoints = rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`];
@@ -306,6 +456,10 @@ export function createStoreRewardsSyncManager({
       });
 
       if (reverseResult.reversed) {
+        if (reverseResult.allowsNegative && isSafeOrderKey(orderKey)) {
+          // The purchase stays registered: a linked invoice must not earn it again.
+          await markOnlinePurchase(orderKey, { state: 'reversed', updatedAt: serverNow() });
+        }
         rootUpdates[`${sourcePath}/${orderKey}/rewardPoints`] = {
           ...(order.rewardPoints || {}),
           status: 'reversed',
@@ -362,6 +516,9 @@ export function createStoreRewardsSyncManager({
 
     if (isStoreRewardCreditReadyOrder(order) && !isCanceledStoreOrder(order)) {
       const rewardStatus = String(order?.rewardPoints?.status || '').trim().toLowerCase();
+      if (rewardStatus === ALREADY_EARNED_IN_STORE) {
+        return false;
+      }
       const hasPendingRewardIntent =
         rewardStatus === 'pending' || Number(order?.rewardPoints?.estimatedPoints || 0) > 0;
       return (
@@ -579,6 +736,11 @@ export function createStoreRewardsSyncManager({
   const stopAutoSync = () => {
     state.listening = false;
     clearListeners();
+
+    if (typeof unsubscribeServerOffset === 'function') {
+      unsubscribeServerOffset();
+      unsubscribeServerOffset = null;
+    }
 
     if (dateTimer) {
       clearTimeout(dateTimer);

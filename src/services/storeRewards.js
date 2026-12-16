@@ -200,6 +200,21 @@ export const normalizeStoreReward = (reward = {}, fallback = {}) => {
   };
 };
 
+const positiveTimestampOrNull = (value) => {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+};
+
+const normalizeGoldExpiryState = (value) => {
+  if (!value || typeof value !== 'object') return null;
+  const unrecorded = value.unrecorded && typeof value.unrecorded === 'object' ? value.unrecorded : null;
+  return {
+    anchorAt: Math.max(0, Number(value.anchorAt) || 0),
+    appliedPeriods: Math.max(0, Math.trunc(Number(value.appliedPeriods) || 0)),
+    ...(unrecorded && Object.keys(unrecorded).length > 0 ? { unrecorded } : {}),
+  };
+};
+
 export const normalizeStoreRewardAccount = (account = {}, customerId = '') => {
   const source = account || {};
 
@@ -232,6 +247,13 @@ export const normalizeStoreRewardAccount = (account = {}, customerId = '') => {
       Math.trunc(Number(source.goldExpiryNotice.points)) > 0
         ? { at: Number(source.goldExpiryNotice.at), points: Math.trunc(Number(source.goldExpiryNotice.points)) }
         : null,
+    // Miembro Gold expiry, kept here so every transaction below writes them back
+    // (docs/gold-sicar-qr-plan.md, section 15): when the daily job must look at
+    // the account (indexed), what it already applied, and the last manual
+    // addition, which counts as earning for the 3 months without earning.
+    goldExpiryCheckAt: positiveTimestampOrNull(source.goldExpiryCheckAt),
+    goldExpiryState: normalizeGoldExpiryState(source.goldExpiryState),
+    goldLastManualEarnAt: positiveTimestampOrNull(source.goldLastManualEarnAt),
   };
 };
 
@@ -551,6 +573,7 @@ const createAccountTransactionRecord = ({
   note = '',
   status = 'applied',
   rewardSnapshot = null,
+  extra = {},
 }) => ({
   customerId: String(customerId || '').trim(),
   orderKey: String(orderKey || '').trim(),
@@ -565,6 +588,7 @@ const createAccountTransactionRecord = ({
   note: String(note || '').trim(),
   rewardSnapshot: rewardSnapshot || null,
   createdAt: Date.now(),
+  ...extra,
 });
 
 export const ensureStoreRewardAccount = async (userKey, options = {}) => {
@@ -779,6 +803,8 @@ export async function releaseStoreRewardReservation({
       ...currentValue,
       ...account,
       pointsBalance: receipt.balanceAfter,
+      // Points came back without earning: the expiry job checks the account again.
+      goldExpiryCheckAt: receipt.releasedAt,
       holds: nextHolds,
       releasedReservationIds: { ...account.releasedReservationIds, [cleanReservationId]: receipt },
       pendingReservationId:
@@ -929,12 +955,18 @@ export async function settleStoreRewardReservation({
   };
 }
 
+// `now` is the integrator's server-corrected time. `details` is stored on the
+// earned record and the movement: formulaVersion 2 and eligibleAmount for an
+// order placed from the Miembro Gold activation (its cancellation may then
+// leave a negative balance, see reverseStoreRewardEarnedPoints).
 export async function applyStoreRewardEarnedPoints({
   userKey,
   orderKey,
   points,
   note = 'Puntos acreditados por pedido completado.',
   databaseInstance = database,
+  now: nowInput,
+  details = {},
 }) {
   const cleanUserKey = String(userKey || '').trim();
   const cleanOrderKey = String(orderKey || '').trim();
@@ -948,12 +980,20 @@ export async function applyStoreRewardEarnedPoints({
   }
 
   const accountRef = ref(databaseInstance, `${STORE_REWARD_ACCOUNTS_PATH}/${cleanUserKey}`);
+  const now = Number(nowInput) > 0 ? Number(nowInput) : Date.now();
+  const earnedDetails = {
+    ...(Number(details.formulaVersion) > 0 ? { formulaVersion: Number(details.formulaVersion) } : {}),
+    ...(Number.isFinite(Number(details.eligibleAmount)) && details.eligibleAmount !== undefined
+      ? { eligibleAmount: roundMoney(details.eligibleAmount) }
+      : {}),
+  };
   let alreadyApplied = false;
   let existingPoints = 0;
   let balanceBefore = 0;
   let balanceAfter = 0;
 
   const transactionResult = await runTransaction(accountRef, (currentValue) => {
+    alreadyApplied = false;
     const account = normalizeStoreRewardAccount(currentValue, cleanUserKey);
 
     const existingRecord = account.earnedOrderPoints?.[cleanOrderKey];
@@ -976,11 +1016,16 @@ export async function applyStoreRewardEarnedPoints({
         ...(account.earnedOrderPoints || {}),
         [cleanOrderKey]: {
           points: safePoints,
-          awardedAt: Date.now(),
+          awardedAt: now,
+          ...earnedDetails,
         },
       },
-      updatedAt: Date.now(),
-      createdAt: account.createdAt || Date.now(),
+      // Earning restarts the 3 months without earning: the expiry job looks
+      // at the account again and the old warning no longer applies.
+      goldExpiryCheckAt: now,
+      goldExpiryNotice: null,
+      updatedAt: now,
+      createdAt: account.createdAt || now,
     };
   });
 
@@ -1007,6 +1052,7 @@ export async function applyStoreRewardEarnedPoints({
       balanceBefore,
       balanceAfter,
       note,
+      extra: { ...earnedDetails, createdAt: now },
     })
   );
 
@@ -1038,11 +1084,13 @@ export async function reverseStoreRewardEarnedPoints({
   let reversedPoints = 0;
   let balanceBefore = 0;
   let balanceAfter = 0;
+  let allowsNegative = false;
 
   const transactionResult = await runTransaction(accountRef, (currentValue) => {
     reversedPoints = 0;
     balanceBefore = 0;
     balanceAfter = 0;
+    allowsNegative = false;
     const account = normalizeStoreRewardAccount(currentValue, cleanUserKey);
     const earnedRecord = account.earnedOrderPoints?.[cleanOrderKey];
 
@@ -1052,8 +1100,14 @@ export async function reverseStoreRewardEarnedPoints({
 
     reversedPoints = roundPoints(earnedRecord.points || 0);
     balanceBefore = account.pointsBalance;
-    // Same as before for a positive balance; never raises one that is already negative.
-    balanceAfter = Math.min(balanceBefore, Math.max(0, balanceBefore - reversedPoints));
+    allowsNegative = Number(earnedRecord.formulaVersion) >= 2;
+    // An order placed from the Miembro Gold activation (credited with formula 2)
+    // takes back everything, even if the points were already spent (decision 6).
+    // Older orders: same as before for a positive balance; never raises one
+    // that is already negative.
+    balanceAfter = allowsNegative
+      ? balanceBefore - reversedPoints
+      : Math.min(balanceBefore, Math.max(0, balanceBefore - reversedPoints));
     const nextEarnedOrders = { ...(account.earnedOrderPoints || {}) };
     delete nextEarnedOrders[cleanOrderKey];
 
@@ -1093,6 +1147,8 @@ export async function reverseStoreRewardEarnedPoints({
     reversed: true,
     transactionKey,
     points: reversedPoints,
+    balanceAfter,
+    allowsNegative,
   };
 }
 
@@ -1324,12 +1380,15 @@ export async function adjustStoreRewardPoints({
       return;
     }
 
+    const now = Date.now();
     return {
       ...account,
       customerId: cleanUserKey,
       pointsBalance: balanceAfter,
-      updatedAt: Date.now(),
-      createdAt: account.createdAt || Date.now(),
+      // A manual addition counts as earning for the Miembro Gold expiry.
+      ...(delta > 0 ? { goldLastManualEarnAt: now, goldExpiryCheckAt: now, goldExpiryNotice: null } : {}),
+      updatedAt: now,
+      createdAt: account.createdAt || now,
     };
   });
 

@@ -557,7 +557,7 @@ https://tienda.sanmartinsr.com/gold/factura#t={token}
 
 ## 7. Compras online y presenciales
 
-- **Pedido online:** sigue ganando con su regla actual (sección 1.1).
+- **Pedido online:** hasta la activación sigue ganando con su regla actual (sección 1.1). Desde la activación usa la fórmula 2 (decisión 1). Detalle abajo, en "Pedidos online desde la activación".
 - **Llave común:** `purchaseKey`. Es `order_{orderKey}` si la factura está vinculada a un pedido online, o `inv_{invoiceId}` si no.
 
 **Vínculo factura ↔ pedido.**
@@ -567,7 +567,15 @@ https://tienda.sanmartinsr.com/gold/factura#t={token}
 
 **Online después de presencial.** Antes de acreditar un pedido, `storeRewardsSync` también consulta `goldEarnRegistry/order_{orderKey}`. Si una factura vinculada ya ganó, el pedido queda como `already_earned_in_store`.
 
-Este es el único cambio al flujo online. Se prueba con las 20 pruebas actuales más pruebas nuevas.
+**Pedidos online desde la activación** (hecho en la rama `feature/gold-online-vencimiento`, sección 15):
+
+- **Qué régimen tiene un pedido:** lo decide la hora en que se hizo (`order.timestamp`; si falta, el inicio del día de `fecha` en Managua). Un pedido hecho antes de `goldInvoiceSettings.activationAt`, o con `activationAt` en 0, sigue exactamente como hoy.
+- **Base de la fórmula 2:** la calcula el sincronizador de cotizaciones de **cada sucursal**, que es el que tiene su MySQL, y la guarda en el pedido como `sicarQuote.goldBasis` (`buildGoldOnlineBasis`, en `src/services/goldOnlineRewards.js`). Son los productos sin IVA después de sus descuentos, sin artículos de servicio (`articulo.servicio`) y sin envío. Un cupón de la tienda que no está dentro de las líneas de SICAR (cotización sin `[CSM-P1]`) se reparte entre los productos y se descuenta sin IVA, a la tasa de cada línea.
+- **El integrador de Granada** (`storeRewardsSync`, que procesa los pedidos de las tres sucursales) nunca usa la base vieja para un pedido de la fórmula 2. Si la base todavía no está, deja el pedido `pending` con `waitingFor: 'gold_basis'` y lo acredita cuando llega.
+- **Una compra, un abono:** antes de acreditar, el integrador toma `goldEarnRegistry/order_{orderKey}` con una transacción (`source: 'online'`). La función `gold-invoice`, al reclamar una factura con `orderKey` (lo escribe el conector cuando la factura es de un pedido online, seguro o posible), toma la misma entrada. Si el pedido ya ganó antes de la activación, no tiene entrada: la función la crea a partir del registro del pedido. Quien llega segundo no suma: el pedido queda `already_earned_in_store`, y la factura queda `linked_online` y responde `LINKED_ONLINE` ("Este pedido ya sumó sus puntos"). La revisión de pedidos archivados también lo respeta.
+- **Anulación online:** si el pedido ganó con la fórmula 2, la anulación descuenta todo lo que dio, aunque el saldo quede negativo (decisión 6). Los pedidos acreditados antes de la activación siguen deteniéndose en 0.
+- **Hora del abono:** la del servidor (la hora de la PC corregida con `.info/serverTimeOffset`). Con ella empieza a contar el vencimiento.
+- **Si el integrador no puede leer `goldInvoiceSettings`** (por ejemplo, antes de desplegar la regla nueva), los pedidos siguen con la regla actual y el estado del integrador lo muestra en `goldSettingsError`.
 
 **Casos anteriores a la mejora.** El punto de inicio excluye todas las ventas previas. Los pedidos online ya acreditados no se tocan.
 
@@ -866,14 +874,42 @@ Local, sin publicar; nada corrió contra SICAR ni Firebase reales. El detalle es
 - `goldConnectorState/$branchId`;
 - `goldDisplays/$displayId`.
 
+### Hecho: pedidos online y vencimiento (rama `feature/gold-online-vencimiento`, 16 de diciembre de 2026)
+
+Local y apagado. No se publicó nada, no se desplegaron reglas y no se tocaron datos reales ni SICAR.
+
+- **Pedidos online** (sección 7, "Pedidos online desde la activación"): `scripts/storeRewardsSync.mjs`, `scripts/sicarQuoteSync.mjs`, `src/services/goldOnlineRewards.js`, `src/services/storeRewards.js` y `netlify/functions/_shared/goldInvoiceLedger.mjs`.
+  - **Depende del diagnóstico (A6, A7).** La base sin IVA sale de las columnas que ya lee la cotización (`detallecot.importeSin`, después del descuento de cada línea) y de `articulo.servicio`, que ahora se agrega a esa consulta. Está aislado en `buildGoldOnlineBasis` con la marca "MAPEO PENDIENTE DEL DIAGNÓSTICO DE SICAR" y la versión `GOLD_ONLINE_BASIS_MAPPING`. Si el diagnóstico muestra otra columna o que el descuento del encabezado (`cotizacion.descuento`) también cuenta, se cambia solo ahí.
+  - **Antes de la activación hay que actualizar también los integradores de Masaya y Nindirí** (el sincronizador de cotizaciones calcula la base). Sin eso, sus pedidos de la fórmula 2 quedan esperando la base y no suman.
+  - **El cálculo que la tienda muestra antes de pagar sigue con la fórmula actual.** Desde la activación puede mostrar algo más de lo que se acredita. Queda para la pantalla de la tienda.
+- **Vencimiento (decisión 9):** función programada de Netlify `gold-expiry` (`netlify/functions/gold-expiry.mjs` y `_shared/goldExpiry.mjs`), cada hora a los :17 (UTC), con el Admin SDK.
+  - **Por qué en Netlify y no en el integrador:** usa la hora del servidor; no depende de que la PC de Granada esté encendida ni de su reloj; usa el mismo SDK de administrador que el libro de `gold-invoice`, sin reglas nuevas para el integrador, y se publica con la página. Netlify corre las funciones programadas solo en la versión publicada, con un límite de 30 segundos: cada corrida trabaja unos 20 y deja el resto para la hora siguiente. Todo paso es idempotente.
+  - **Apagado** mientras `goldInvoiceSettings.expiry.enabled` no sea verdadero o no haya pasado `activationAt`. Entonces cada corrida lee solo ese nodo y el estado de la tarea, y no escribe nada.
+  - **Sin descargas globales:** cada cuenta guarda `goldExpiryCheckAt`, cuándo la tarea debe volver a mirarla, con `.indexOn` en `storeRewardAccounts`. La tarea pide solo las cuentas vencidas. Lo ponen en "ahora" todas las formas de ganar (pedido online, QR en tienda, ajuste manual positivo) y una reserva liberada. Una cuenta en 0 y sin reservas sale del índice. La única lectura completa es una pasada paginada, una vez por activación y configuración de vencimiento, que marca las cuentas con puntos (`goldExpiryJob/seed`).
+  - **Cálculo:** desde la última ganancia que todavía tiene puntos, o desde la activación si es más reciente. Después de 3 meses quita 100 por mes, se detiene en 0 y nunca toca los reservados ni un saldo negativo. Los meses que pasan con solo puntos reservados se consumen sin quitar nada. Aviso una semana antes en `goldExpiryNotice = { at, points }`, que se borra al ganar. Cada descuento es un movimiento "Vencimiento" (`type: 'expired'`) con llave `exp_{anchorAt}_{mes}`; si una corrida se corta, la siguiente escribe el movimiento que falta (`goldExpiryState.unrecorded`).
+  - **Apagar y volver a encender** nunca quita de golpe los meses en que estuvo apagado (`goldExpiryJob/enabledSince`).
+  - Campos nuevos de la cuenta, que `normalizeStoreRewardAccount` conserva: `goldExpiryCheckAt`, `goldExpiryState` y `goldLastManualEarnAt`. El registro de cada abono guarda `awardedAt`, `formulaVersion` y `eligibleAmount`.
+- **Reglas nuevas** (en `firebase.database.rules.json`; **deben sumarse al paquete de reglas de Gold** antes de desplegar):
+  - `goldInvoiceSettings`: también la lee el rol `service`;
+  - `goldEarnRegistry/order_*`: el integrador (administrador o `service`) crea y actualiza solo su entrada `source: 'online'` del mismo pedido y cliente, la lee una por una y nunca toca las de facturas ni lista el registro;
+  - `storeRewardAccounts`: `.indexOn: ["goldExpiryCheckAt"]`, y `goldLastManualEarnAt` debe ser una hora que no esté en el futuro;
+  - `goldExpiryJob`: lo lee el administrador; nadie lo escribe desde la app.
+- **Por confirmar con el dueño:**
+  - un ajuste manual positivo cuenta como ganancia y reinicia el vencimiento (así quedó; un ajuste negativo no);
+  - el vencimiento tiene su propio interruptor (`expiry.enabled`), aparte de Puntos por factura;
+  - un pedido sigue la fórmula de la hora en que se hizo, no la de la hora en que se envió.
+- **Pruebas** con el emulador (`firebase.gold-online-test.json`, puertos 19400 a 19402):
+  - `npm run test:gold-online`: proyecto `demo-gold-online`; régimen antes y después de la activación, esperar la base, abono único con el QR en los dos órdenes y en simultáneo, anulación negativa, reglas y campos que sobreviven;
+  - `npm run test:gold-expiry`: proyecto `demo-gold-expiry`; una temporada con reloj simulado (aviso, primer descuento, meses siguientes, se detiene en 0, reservados, repetir la corrida, base de activación, ganar online, por QR y por ajuste manual), apagar y encender, cambio de configuración, corrida cortada y la función programada.
+
 ### Pendiente
 
 1. **Diagnóstico de Granada** (informe de `sicarGoldDiagnostico.mjs`), usuario `csm_gold_ro` en la PC de SICAR y llenar `goldInvoiceSicar` (tabla de la sección 3).
 2. **Cuenta de servicio de Granada** para el conector. Si el integrador entra como administrador, crear la cuenta (`role: service`, `branchId: granada`) y ponerla en `SICAR_GOLD_FIREBASE_*`. Desplegar las reglas nuevas. Luego, modo sombra en la PC, unos días, comparando los contadores con el cierre de caja.
 3. **Pantalla de caja**: el conector ya escribe el nodo y el `displayId`. Falta crear las cuentas reales y probarla en la laptop de la Caja 3.
 4. **Cambio del cliente en SICAR** para facturas a Público en general, después del diagnóstico y con el visto bueno del contador.
-5. **Pedidos online** en `storeRewardsSync`: pasar a la fórmula 2 desde la activación, permitir saldo negativo en anulaciones y consultar `goldEarnRegistry` para no sumar dos veces.
-6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso. Ojo: las transacciones de `src/services/storeRewards.js` (pedidos online, canjes) vuelven a escribir la cuenta con `normalizeStoreRewardAccount`, que solo conserva los campos que conoce. Todo campo nuevo de la cuenta (como `goldExpiryNotice`, que ya está) debe agregarse ahí, o guardarse en un nodo aparte; si no, el siguiente pedido online lo borra.
+5. **Pedidos online**: hechos (arriba). Falta confirmar el mapeo sin IVA con el diagnóstico (A6, A7), actualizar los tres integradores antes de la activación y desplegar las reglas nuevas con el paquete de Gold. El conector ya escribe `orderKey` en la factura de un pedido online (seguro o posible), y el libro lo usa para no abonar dos veces.
+6. **Vencimiento**: hecho (arriba), apagado. Para encenderlo: desplegar las reglas, publicar (la tarea solo corre en la versión publicada) y poner `goldInvoiceSettings.expiry.enabled` en verdadero. Ojo: las transacciones de `src/services/storeRewards.js` (pedidos online, canjes) vuelven a escribir la cuenta con `normalizeStoreRewardAccount`, que solo conserva los campos que conoce. Todo campo nuevo de la cuenta debe agregarse ahí, o guardarse en un nodo aparte; si no, el siguiente pedido online lo borra.
 7. **Pantallas**: las de la tienda están hechas (arriba). Faltan Puntos por factura en Delivery Manager y el escáner en las apps Android e iPhone. Para encender en la tienda: desplegar la regla de `goldPendingInvoices` y publicar el cambio de `Permissions-Policy`.
 8. **Activación** por caja y métricas.
 

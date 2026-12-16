@@ -90,6 +90,9 @@ const getTransactionTypeLabel = (transaction = {}) => {
   if (type === 'adjusted') {
     return 'Ajuste manual';
   }
+  if (type === 'expired') {
+    return 'Vencimiento';
+  }
   return 'Movimiento';
 };
 
