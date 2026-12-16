@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { allocateProductDiscount, calculateOrderProductDiscount, getDiscountedProductLines } from '../src/services/orderProductDiscount.js';
 import { applySicarProductDiscount, buildCouponRepricingSql, COUPON_PRICES_FOOTER, needsCouponRepricing, resolveSicarCustomerQuote } from './sicarCouponPricing.mjs';
+import { buildGoldOnlineBasis } from '../src/services/goldOnlineRewards.js';
 
 // Execute the bridge's real builders with in-memory SICAR responses. No live orders or SQL writes.
 const source = await readFile(new URL('./sicarQuoteSync.mjs', import.meta.url), 'utf8');
@@ -21,6 +22,7 @@ const article = (code, artId, price, tax = 0) => ({ code, artId, basePrice: pric
 const articles = new Map([['A', article('A', 1, 100)], ['B', article('B', 2, 200)], ['00171', article('00171', 3, 50)]]);
 const context = vm.createContext({
   calculateOrderProductDiscount, getDiscountedProductLines, applySicarProductDiscount, COUPON_PRICES_FOOTER,
+  buildGoldOnlineBasis,
   normalizeStoreRewardRedemption: (value) => value || null,
   normalizeFirstOrderRewardSnapshot: (value) => value || null,
   buildStoreRewardRedemptionTextLines: () => [], buildFirstOrderRewardTextLines: () => [],
@@ -82,6 +84,8 @@ test('reported order amounts: net products 732.13 plus delivery 39.10, never a s
     assert.equal(patch.subtotalEstimado, 813.48);
     assert.equal(patch.descuentoCupon, 81.35);
     assert.equal(patch.total, 771.23);
+    // Miembro Gold online base: products after the coupon, without IVA or delivery.
+    assert.equal(patch.sicarQuote.goldBasis.eligibleAmount, 732.13);
     current = { ...current, ...clone(patch) };
   }
 });

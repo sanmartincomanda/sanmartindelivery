@@ -252,6 +252,9 @@
     "storeRewardAccounts": {
       ".read": "auth != null && (root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service')",
       ".write": "auth != null && (root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service')",
+      ".indexOn": [
+        "goldExpiryCheckAt"
+      ],
       "$uid": {
         ".read": "auth != null && (auth.uid == $uid || root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service')",
         ".write": "auth != null && ((root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service') || (auth.uid == $uid && !data.exists() && newData.child('customerId').val() == $uid && newData.child('pointsBalance').isNumber() && newData.child('pointsBalance').val() == 0 && newData.child('lifetimePointsEarned').isNumber() && newData.child('lifetimePointsEarned').val() == 0 && newData.child('lifetimePointsRedeemed').isNumber() && newData.child('lifetimePointsRedeemed').val() == 0 && (!newData.child('holds').exists() || !newData.child('holds').hasChildren()) && (!newData.child('pendingReservationId').exists() || newData.child('pendingReservationId').val() == '') && (!newData.child('earnedOrderPoints').exists() || !newData.child('earnedOrderPoints').hasChildren()) && (!newData.child('settledReservationIds').exists() || !newData.child('settledReservationIds').hasChildren()) && newData.child('createdAt').isNumber() && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= newData.child('createdAt').val()))",
@@ -272,6 +275,9 @@
             ".write": "auth != null && ((root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service') || (auth.uid == $uid && !data.exists() && newData.exists() && $reservationId == newData.parent().parent().child('pendingReservationId').val() && root.child('storeRewardTransactions').child($uid).child($reservationId).child('status').val() == 'requested' && root.child('storeRewardTransactions').child($uid).child($reservationId).child('customerId').val() == $uid && root.child('storeRewardTransactions').child($uid).child($reservationId).child('rewardId').val() == newData.child('rewardId').val() && root.child('storeRewardTransactions').child($uid).child($reservationId).child('rewardName').val() == newData.child('rewardName').val() && root.child('storeRewardTransactions').child($uid).child($reservationId).child('points').val() == newData.child('points').val() && root.child('storeRewardTransactions').child($uid).child($reservationId).child('balanceBefore').val() == data.parent().parent().child('pointsBalance').val() && root.child('storeRewardTransactions').child($uid).child($reservationId).child('balanceAfter').val() == newData.parent().parent().child('pointsBalance').val()))",
             ".validate": "auth != null && ((root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service') || (!data.exists() && newData.exists() && auth.uid == $uid && root.child('storeRewards').child(newData.child('rewardId').val()).exists() && root.child('storeRewards').child(newData.child('rewardId').val()).child('active').val() == true && root.child('storeRewards').child(newData.child('rewardId').val()).child('available').val() == true && newData.child('rewardName').val() == root.child('storeRewards').child(newData.child('rewardId').val()).child('name').val() && newData.child('points').val() == root.child('storeRewards').child(newData.child('rewardId').val()).child('pointsRequired').val() && newData.child('minPurchaseAmount').val() == root.child('storeRewards').child(newData.child('rewardId').val()).child('minPurchaseAmount').val() && newData.child('requestedAt').isNumber()))"
           }
+        },
+        "goldLastManualEarnAt": {
+          ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 86400000"
         }
       }
     },
@@ -438,7 +444,7 @@
       }
     },
     "goldInvoiceSettings": {
-      ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
+      ".read": "auth != null && (root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service')",
       ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
       "enabled": {
         ".validate": "newData.isBoolean()"
@@ -516,7 +522,11 @@
       ".write": false,
       ".indexOn": [
         "state"
-      ]
+      ],
+      "$key": {
+        ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && $key.beginsWith('order_')",
+        ".write": "auth != null && (root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service') && $key.beginsWith('order_') && newData.exists() && newData.child('source').val() == 'online' && ('order_' + newData.child('orderKey').val()) == $key && newData.child('uid').isString() && newData.child('uid').val() != '' && newData.child('state').isString() && newData.child('updatedAt').isNumber() && (!data.exists() || (data.child('source').val() == 'online' && newData.child('orderKey').val() == data.child('orderKey').val() && newData.child('uid').val() == data.child('uid').val()))"
+      }
     },
     "goldConnectorState": {
       ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
@@ -539,6 +549,10 @@
       "$uid": {
         ".read": "auth != null && auth.uid == $uid && root.child('userRoles').child(auth.uid).child('role').val() == 'client'"
       }
+    },
+    "goldExpiryJob": {
+      ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
+      ".write": false
     }
   }
 }

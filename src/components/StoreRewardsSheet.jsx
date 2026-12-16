@@ -36,6 +36,7 @@ const formatTransactionType = (transaction = {}) => {
   if (type === 'earned') return 'Acumulaste';
   if (type === 'redeemed') return 'Canjeaste';
   if (type === 'reversed') return Number(transaction?.signedPoints || 0) >= 0 ? 'Te devolvimos' : 'Revertimos';
+  if (type === 'expired') return 'Vencimiento';
   return 'Movimiento';
 };
 

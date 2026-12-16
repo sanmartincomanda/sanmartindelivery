@@ -39,6 +39,7 @@ import {
   qrExpiresAt,
   roundMoney,
 } from '../../../src/services/goldInvoiceCore.js';
+import { goldOrderPurchaseKey, isSafeOrderKey } from '../../../src/services/goldOnlineRewards.js';
 
 export const GOLD_GENERIC_INVALID = 'Este QR no es válido.';
 
@@ -251,6 +252,45 @@ const markDisplayTicketClaimed = async (database, { invoiceId, invoice, claimedA
   }
 };
 
+// One purchase earns once (plan, section 7). An invoice linked to an online
+// order (linkedOrderKey, written by the connector) also takes
+// goldEarnRegistry/order_{orderKey}, the entry the integrator takes before
+// crediting the order. An order credited before the activation has no entry:
+// its own record says whether it earned.
+const claimLinkedOrderPurchase = async (database, { orderKey, invoiceId, uid, now }) => {
+  const purchaseKey = goldOrderPurchaseKey(orderKey);
+  const [rewardPoints, storeUserKey] = await Promise.all([
+    database.ref(`orders/${orderKey}/rewardPoints`).get().then((snapshot) => snapshot.val()),
+    database.ref(`orders/${orderKey}/storeUserKey`).get().then((snapshot) => snapshot.val()),
+  ]);
+  const earnedOnline = rewardPoints?.awarded === true && rewardPoints?.reversed !== true;
+  const result = await database.ref(`${GOLD_PATHS.registry}/${purchaseKey}`).transaction((current) => {
+    if (current) return confirmOnServer(current);
+    return earnedOnline
+      ? { purchaseKey, orderKey, uid: String(storeUserKey || ''), source: 'online', state: 'credited', backfilledFrom: 'order', createdAt: now, updatedAt: now }
+      : { purchaseKey, orderKey, uid, source: 'gold_invoice', invoiceId, state: 'claimed', createdAt: now, updatedAt: now };
+  });
+  const entry = result.committed ? result.snapshot.val() : null;
+  return { ours: entry?.source === 'gold_invoice' && entry?.invoiceId === invoiceId, entry };
+};
+
+// The online order of this purchase already earned: the invoice closes as
+// linked_online and gives nothing.
+const closeAsLinkedOnline = async (database, { invoiceId, now }) => {
+  await invoiceRef(database, invoiceId).transaction((invoice) => {
+    if (invoice == null) return null;
+    if (invoice.status !== GOLD_INVOICE_STATUS.CLAIMABLE && invoice.status !== GOLD_INVOICE_STATUS.REVIEW) {
+      return confirmOnServer(invoice);
+    }
+    return {
+      ...invoice,
+      status: GOLD_INVOICE_STATUS.LINKED_ONLINE,
+      statusHistory: { ...(invoice.statusHistory || {}), [`${now}_linked_online`]: { status: 'linked_online', at: now } },
+    };
+  });
+  await registryRef(database, invoiceId).update({ state: GOLD_INVOICE_STATUS.LINKED_ONLINE, updatedAt: now });
+};
+
 // Steps 2 to 4, then the adjustments an annulment or return registered while
 // the claim was in flight. Safe to run any number of times.
 export const completeGoldClaim = async (database, { invoiceId, uid, now = Date.now(), hooks = {}, owner = null }) => {
@@ -260,6 +300,22 @@ export const completeGoldClaim = async (database, { invoiceId, uid, now = Date.n
   const fresh = (await invoiceRef(database, invoiceId).get()).val() || {};
   const accountRef = database.ref(`${GOLD_PATHS.accounts}/${uid}`);
   const stopped = [GOLD_INVOICE_STATUS.VOIDED, GOLD_INVOICE_STATUS.RETURNED].includes(fresh.status);
+
+  const linkedOrderKey = String(fresh.linkedOrderKey || '').trim();
+  if (!stopped && isSafeOrderKey(linkedOrderKey)) {
+    const purchase = await claimLinkedOrderPurchase(database, { orderKey: linkedOrderKey, invoiceId, uid, now });
+    if (!purchase.ours) {
+      await closeAsLinkedOnline(database, { invoiceId, now });
+      const account = (await accountRef.get()).val() || {};
+      return {
+        invoiceId,
+        status: GOLD_INVOICE_STATUS.LINKED_ONLINE,
+        points: 0,
+        balance: Math.trunc(Number(account.pointsBalance) || 0),
+        sicarCustomerUpdate: 'not_needed',
+      };
+    }
+  }
 
   // Stopped: only an earlier credit matters, and the adjustments take it back.
   let credit = stopped ? (await accountRef.child(`earnedOrderPoints/${earnKey}`).get()).val() : null;
@@ -279,6 +335,9 @@ export const completeGoldClaim = async (database, { invoiceId, uid, now = Date.n
           ...(account.earnedOrderPoints || {}),
           [earnKey]: { points, awardedAt: now, source: 'gold_invoice', invoiceId, deducted: 0, balanceBefore, balanceAfter },
         },
+        // Earning restarts the Miembro Gold expiry clock (decision 9).
+        goldExpiryCheckAt: now,
+        goldExpiryNotice: null,
         updatedAt: now,
         createdAt: account.createdAt || now,
       };
