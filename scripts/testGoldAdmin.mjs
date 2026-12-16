@@ -127,7 +127,9 @@ const eq = (actual, expected, message) => {
   const update = buildSettingsUpdate(values, null, { uid: 'u1', updatedAt: 123 });
   eq([...Object.keys(update), 'enabled'].sort(), ruleKeys, 'settings write covers the rule keys, nothing else');
   eq(Object.keys(rules.expiry).filter((key) => !key.startsWith('$')).sort(), Object.keys(update.expiry).sort(), 'expiry keys');
-  eq(update.expiry.enabled, false, 'expiry stays off');
+  eq(update.expiry.enabled, false, 'expiry stays off when it was off');
+  const keptOn = buildSettingsUpdate(values, { expiry: { enabled: true, inactivityMonths: 3, monthlyPoints: 100, warningDays: 7 } }, { uid: 'u1', updatedAt: 123 });
+  eq(keptOn.expiry.enabled, true, 'saving the form never turns expiry off');
   eq(update.scope, { granada: { 3: true } }, 'scope object');
   eq(update.formulaVersion, 2, 'formula version 2');
   eq(buildSettingsUpdate({ ...values, scope: [] }, null, { uid: 'u1', updatedAt: 1 }).scope, null, 'no tills removes scope');

@@ -356,8 +356,9 @@ function SettingsPanel({ settingsRaw, loaded, form, setForm, onSaved }) {
             <div>
               <dt>Vencimiento de puntos</dt>
               <dd>
-                Apagado. Aprobado: después de {settings.expiry.inactivityMonths} meses sin sumar, −{settings.expiry.monthlyPoints}{' '}
-                puntos por mes, con aviso {settings.expiry.warningDays} días antes. Se enciende cuando esté lista la tarea diaria.
+                {settings.expiry.enabled ? 'Encendido' : 'Apagado'}. Después de {settings.expiry.inactivityMonths} meses sin sumar,
+                −{settings.expiry.monthlyPoints} puntos por mes, con aviso {settings.expiry.warningDays} días antes.
+                {settings.expiry.enabled ? '' : ' Tiene su propio interruptor: este formulario no lo cambia.'}
               </dd>
             </div>
           </dl>

@@ -221,7 +221,8 @@ export const validateSettingsForm = (form = {}) => {
 /*
  * What "Guardar cambios" writes with update() on goldInvoiceSettings. It never
  * touches `enabled` (only the program switch does). Every key is one the rule
- * accepts; scope and expiry replace their whole subtree. Vencimiento stays off.
+ * accepts; scope and expiry replace their whole subtree. The expiry switch
+ * (its own, decision 9) is kept as stored: this form never turns it on or off.
  * `updatedAt` is passed in (serverTimestamp() in the app).
  */
 export const buildSettingsUpdate = (values, storedRaw, { uid, updatedAt }) => {
@@ -239,7 +240,7 @@ export const buildSettingsUpdate = (values, storedRaw, { uid, updatedAt }) => {
     activationAt,
     scope: Object.keys(scope).length ? scope : null,
     expiry: {
-      enabled: false,
+      enabled: stored.expiry.enabled === true,
       inactivityMonths: stored.expiry.inactivityMonths,
       monthlyPoints: stored.expiry.monthlyPoints,
       warningDays: stored.expiry.warningDays,
