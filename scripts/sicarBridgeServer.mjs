@@ -8,6 +8,13 @@ import { createOrderArchiveManager } from './orderArchiveManager.mjs';
 import { createSicarQuoteSyncManager } from './sicarQuoteSync.mjs';
 import { createStoreRewardsSyncManager } from './storeRewardsSync.mjs';
 import { createStoreWelcomeCouponSyncManager } from './storeWelcomeCouponSync.mjs';
+import { createGoldInvoiceConnector, readGoldConnectorConfig } from './goldInvoiceConnector.mjs';
+import { createGoldSicarSource, goldMysqlCredentialProblems, liveSchemaProblems } from './goldSicarQueries.mjs';
+import {
+  createScriptFirebaseSession,
+  ensureAuthenticatedFirebaseSession,
+  getAuthenticatedFirebaseDatabase,
+} from './firebaseScriptAuth.mjs';
 import { getCrmDashboardSnapshot } from './crmAnalytics.mjs';
 import {
   SICAR_MIN_OVERALL_SHARE_PCT,
@@ -62,6 +69,15 @@ const bridgeConfig = {
 };
 
 const ENABLE_SICAR_QUOTE_SYNC = bridgeConfig.enableBackgroundSync && bridgeConfig.enableQuoteSync;
+// Miembro Gold, puntos por factura: off unless sicar.local.json has
+// "enableGoldInvoices": true (scripts/goldInvoiceConnector.mjs). A mistake in
+// its settings turns it off; it never stops the rest of the integrator.
+let goldInvoiceConfig = { enabled: false };
+try {
+  goldInvoiceConfig = readGoldConnectorConfig(localConfig, bridgeConfig.branchId);
+} catch (error) {
+  console.error(`Puntos por factura (Miembro Gold) apagado por configuracion invalida: ${error?.message || error}`);
+}
 const IS_PRIMARY_GLOBAL_SYNC_BRANCH = bridgeConfig.branchId === 'granada';
 const TRUSTED_PUBLIC_BRIDGE_HOSTS = ['sanmartinsr.com', 'verdant-youtiao-5cd9d3.netlify.app'];
 
@@ -266,7 +282,10 @@ const resolveRowDepartment = (row) => {
   };
 };
 
-const runMysqlQuery = (query) =>
+// `credentials` (optional): another MySQL user for this query, such as the
+// read-only user of the Gold connector. Its password goes in MYSQL_PWD, not
+// on the command line. Without it, the integrator's usual user as before.
+const runMysqlQuery = (query, { credentials = null } = {}) =>
   new Promise((resolvePromise, rejectPromise) => {
     if (!existsSync(bridgeConfig.mysqlExePath)) {
       rejectPromise(new Error(`No se encontro mysql.exe en ${bridgeConfig.mysqlExePath}`));
@@ -281,20 +300,21 @@ const runMysqlQuery = (query) =>
       '-P',
       String(bridgeConfig.port),
       '-u',
-      bridgeConfig.user,
+      credentials?.user || bridgeConfig.user,
       '-D',
       bridgeConfig.database,
       '-e',
       query,
     ];
 
-    if (String(bridgeConfig.password || '') !== '') {
+    if (!credentials?.user && String(bridgeConfig.password || '') !== '') {
       args.splice(args.indexOf('-D'), 0, `--password=${bridgeConfig.password}`);
     }
 
     const child = spawn(bridgeConfig.mysqlExePath, args, {
       cwd,
       windowsHide: true,
+      ...(credentials?.user ? { env: { ...process.env, MYSQL_PWD: String(credentials.password || '') } } : {}),
     });
 
     let stdout = '';
@@ -348,6 +368,53 @@ const storeRewardsSync = createStoreRewardsSyncManager({
   onArchivedOrderUpdated: orderArchive.patchLocalArchivedOrder,
 });
 const storeWelcomeCouponSync = createStoreWelcomeCouponSyncManager();
+
+// Every branch runs its own connector against its own SICAR, with the
+// read-only user csm_gold_ro and never root. Live mode also needs the SICAR
+// columns confirmed by the diagnostic (goldInvoiceSicar.confirmed).
+const startGoldInvoiceConnector = () => {
+  const problems = [
+    ...goldMysqlCredentialProblems(goldInvoiceConfig.mysql),
+    ...(goldInvoiceConfig.mode === 'live' ? liveSchemaProblems(goldInvoiceConfig.sicar) : []),
+  ];
+  if (problems.length) {
+    console.error(`Puntos por factura (Miembro Gold) no inicia en ${bridgeConfig.branchId}: ${problems.join(' ')}`);
+    return null;
+  }
+  // Its Firebase account must have role service and this branch (decision
+  // 17). If the integrator's own account has another role, a separate one
+  // goes in SICAR_GOLD_FIREBASE_USERNAME / SICAR_GOLD_FIREBASE_PASSWORD.
+  const ownSession = process.env.SICAR_GOLD_FIREBASE_USERNAME || process.env.SICAR_GOLD_FIREBASE_EMAIL
+    ? createScriptFirebaseSession({
+        appName: 'sicar-gold-connector',
+        usernameEnv: 'SICAR_GOLD_FIREBASE_USERNAME',
+        scopeEnv: 'SICAR_GOLD_FIREBASE_SCOPE',
+        passwordEnv: 'SICAR_GOLD_FIREBASE_PASSWORD',
+        emailEnv: 'SICAR_GOLD_FIREBASE_EMAIL',
+      })
+    : null;
+  try {
+    const connector = createGoldInvoiceConnector({
+      config: goldInvoiceConfig,
+      source: createGoldSicarSource({
+        runQuery: (sql) => runMysqlQuery(sql, { credentials: goldInvoiceConfig.mysql }),
+        schema: goldInvoiceConfig.sicar,
+      }),
+      database: ownSession ? ownSession.database : getAuthenticatedFirebaseDatabase(),
+      authenticate: ownSession ? ownSession.signIn : ensureAuthenticatedFirebaseSession,
+      getIdToken: ownSession ? ownSession.getIdToken : async () => (await ensureAuthenticatedFirebaseSession()).getIdToken(),
+      stateDir: resolve(repoRoot, 'tmp'),
+    });
+    connector.start().catch((error) => {
+      console.error('No se pudo iniciar Puntos por factura (Miembro Gold):', error?.message || error);
+      connector.stop();
+    });
+    return connector;
+  } catch (error) {
+    console.error('No se pudo iniciar Puntos por factura (Miembro Gold):', error?.message || error);
+    return null;
+  }
+};
 
 const getOverallQuantityTotal = async (startDate, endExclusiveDate) => {
   const rows = await runMysqlQuery(`
@@ -1095,5 +1162,8 @@ server.listen(bridgeConfig.bridgePort, bridgeConfig.bindHost, () => {
     sicarQuoteSync.initAutoSync();
   } else {
     console.log('Cotizaciones SICAR desactivadas temporalmente.');
+  }
+  if (goldInvoiceConfig.enabled) {
+    startGoldInvoiceConnector();
   }
 });

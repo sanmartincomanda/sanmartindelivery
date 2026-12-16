@@ -1,10 +1,14 @@
 import { getFirebaseAdmin, jsonResponse, verifyFirebaseRequest } from './_shared/poket.mjs';
 import { claimGoldInvoice, goldProgramStatus, hashClientIp, previewGoldInvoice } from './_shared/goldInvoiceLedger.mjs';
+import { GOLD_CONNECTOR_ACTIONS, runGoldConnectorAction } from './_shared/goldConnectorActions.mjs';
 
 // Miembro Gold: points for in-store SICAR invoices through a QR.
 // - preview: what the QR is worth. No session needed.
 // - claim:   credits the invoice to the signed-in store account, once.
 // - status:  { enabled, qrValidityHours } and nothing else. No session, no token.
+// - connector_void, connector_return, connector_repair: only the SICAR
+//   integrator's account (role service), only its own branch's invoices
+//   (_shared/goldConnectorActions.mjs). They work with the program off.
 // Off until goldInvoiceSettings/enabled is true (it starts false): every call
 // answers "Programa no disponible". The QR token arrives in the body, never
 // in a URL, and is never logged.
@@ -70,6 +74,11 @@ export const handler = async (event) => {
       const decoded = await verifyFirebaseRequest(event);
       const { database } = getFirebaseAdmin();
       return jsonResponse(200, await claimGoldInvoice(database, { uid: decoded.uid, token }), headers);
+    }
+    if (GOLD_CONNECTOR_ACTIONS.has(body.action)) {
+      const decoded = await verifyFirebaseRequest(event);
+      const { database } = getFirebaseAdmin();
+      return jsonResponse(200, await runGoldConnectorAction(database, { uid: decoded.uid, body }), headers);
     }
     return fail('Accion invalida.', 400, 'INVALID_ACTION');
   } catch (error) {

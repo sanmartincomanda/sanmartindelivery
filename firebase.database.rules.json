@@ -438,7 +438,7 @@
       }
     },
     "goldInvoiceSettings": {
-      ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
+      ".read": "auth != null && (root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service')",
       ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
       "enabled": {
         ".validate": "newData.isBoolean()"
@@ -505,11 +505,142 @@
       ".indexOn": [
         "detectedAt",
         "status"
-      ]
+      ],
+      "$invoiceId": {
+        ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && $invoiceId.beginsWith(root.child('userRoles').child(auth.uid).child('branchId').val() + '_')",
+        ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && $invoiceId.beginsWith(root.child('userRoles').child(auth.uid).child('branchId').val() + '_') && !data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['branchId', 'instanceId', 'tillId', 'venId', 'reference', 'sicarDate', 'soldAt', 'detectedAt', 'generatedAt', 'status', 'eligibleAmount', 'amountBasis', 'points', 'formulaVersion', 'amountPerPoint', 'pointsPerAmount', 'sicarCustomer', 'displayId', 'source']) && $invoiceId == newData.child('branchId').val() + '_' + newData.child('instanceId').val() + '_' + newData.child('venId').val() && (newData.child('status').val() != 'claimable' || newData.hasChild('tokenHash'))",
+        "branchId": {
+          ".validate": "newData.isString() && newData.val() == root.child('userRoles').child(auth.uid).child('branchId').val()"
+        },
+        "instanceId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{1,8}$/)"
+        },
+        "tillId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9_-]{1,16}$/)"
+        },
+        "venId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[1-9][0-9]{0,17}$/)"
+        },
+        "reference": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24"
+        },
+        "sicarDate": {
+          ".validate": "newData.isString() && newData.val().length <= 25"
+        },
+        "soldAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "detectedAt": {
+          ".validate": "newData.isNumber() && newData.val() > 1600000000000 && newData.val() <= now + 60000"
+        },
+        "generatedAt": {
+          ".validate": "newData.isNumber() && newData.val() > 1600000000000 && newData.val() <= now + 60000"
+        },
+        "status": {
+          ".validate": "newData.isString() && (newData.val() == 'claimable' || newData.val() == 'linked_online' || newData.val() == 'review')"
+        },
+        "eligibleAmount": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000000"
+        },
+        "amountBasis": {
+          "productsNet": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "servicesNet": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "deliveryNet": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "headerDiscount": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "headerDiscountShare": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "ignoredLines": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "points": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000 && newData.val() % 1 == 0"
+        },
+        "formulaVersion": {
+          ".validate": "newData.isNumber() && newData.val() == 2"
+        },
+        "amountPerPoint": {
+          ".validate": "newData.isNumber() && newData.val() > 0"
+        },
+        "pointsPerAmount": {
+          ".validate": "newData.isNumber() && newData.val() > 0"
+        },
+        "sicarCustomer": {
+          ".validate": "newData.hasChildren(['cliId', 'code', 'isGeneric'])",
+          "cliId": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "code": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          },
+          "isGeneric": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "tokenHash": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/) && newData.parent().child('status').val() == 'claimable' && newData.parent().parent().parent().child('goldInvoiceTokens').child(newData.val()).child('invoiceId').val() == $invoiceId"
+        },
+        "displayId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9_-]{1,64}$/) && newData.val().beginsWith(root.child('userRoles').child(auth.uid).child('branchId').val() + '_')"
+        },
+        "recovered": {
+          ".validate": "newData.isBoolean()"
+        },
+        "recoveredAt": {
+          ".validate": "newData.isNumber() && newData.val() > 1600000000000 && newData.val() <= now + 60000"
+        },
+        "orderKey": {
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+        },
+        "orderRef": {
+          ".validate": "newData.isString() && newData.val().length <= 24"
+        },
+        "reviewReason": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z_]{1,40}$/)"
+        },
+        "source": {
+          ".validate": "newData.val() == 'connector'"
+        },
+        "connectorVersion": {
+          ".validate": "newData.isString() && newData.val().length <= 20"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     },
     "goldInvoiceTokens": {
       ".read": false,
-      ".write": false
+      ".write": false,
+      "$tokenHash": {
+        ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && !data.exists() && newData.exists() && $tokenHash.matches(/^[0-9a-f]{64}$/)",
+        ".validate": "newData.hasChildren(['invoiceId', 'createdAt']) && newData.child('invoiceId').val().beginsWith(root.child('userRoles').child(auth.uid).child('branchId').val() + '_') && newData.parent().parent().child('goldInvoices').child(newData.child('invoiceId').val()).child('tokenHash').val() == $tokenHash",
+        "invoiceId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9][a-z0-9_-]{0,119}$/)"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && newData.val() > 1600000000000 && newData.val() <= now + 60000"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     },
     "goldEarnRegistry": {
       ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
@@ -520,13 +651,144 @@
     },
     "goldConnectorState": {
       ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
-      ".write": false
+      ".write": false,
+      "$branchId": {
+        ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && $branchId == root.child('userRoles').child(auth.uid).child('branchId').val()",
+        ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && $branchId == root.child('userRoles').child(auth.uid).child('branchId').val() && newData.exists()",
+        "mode": {
+          ".validate": "newData.val() == 'shadow' || newData.val() == 'live'"
+        },
+        "instanceId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{1,8}$/)"
+        },
+        "startVenId": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "cursor": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "activatedAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+        },
+        "connectorVersion": {
+          ".validate": "newData.isString() && newData.val().length <= 20"
+        },
+        "lastHeartbeatAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+        },
+        "lastSaleReadAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+        },
+        "lastStatusCheckAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+        },
+        "lastError": {
+          ".validate": "newData.isString() && newData.val().length <= 300"
+        },
+        "lastErrorAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+        },
+        "shadow": {
+          "updatedAt": {
+            ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+          },
+          "days": {
+            "$day": {
+              ".validate": "$day.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)",
+              "$counter": {
+                ".validate": "$counter.matches(/^[a-zA-Z]{1,24}$/) && newData.isNumber() && newData.val() >= 0"
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     },
     "goldDisplays": {
       ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
       ".write": false,
       "$displayId": {
-        ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'gold_display' && root.child('userRoles').child(auth.uid).child('displayId').val() == $displayId"
+        ".read": "(auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'gold_display' && root.child('userRoles').child(auth.uid).child('displayId').val() == $displayId) || (auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && $displayId.beginsWith(root.child('userRoles').child(auth.uid).child('branchId').val() + '_'))",
+        ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'service' && $displayId.beginsWith(root.child('userRoles').child(auth.uid).child('branchId').val() + '_') && newData.exists()",
+        ".validate": "newData.hasChildren(['branchId', 'tillId']) && newData.child('branchId').val() == root.child('userRoles').child(auth.uid).child('branchId').val()",
+        "label": {
+          ".validate": "newData.isString() && newData.val().length <= 48"
+        },
+        "branchId": {
+          ".validate": "newData.isString()"
+        },
+        "tillId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9_-]{1,16}$/)"
+        },
+        "programEnabled": {
+          ".validate": "newData.isBoolean()"
+        },
+        "lastConnectorSyncAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+        },
+        "current": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9][a-z0-9_-]{0,119}$/)"
+        },
+        "queue": {
+          "$position": {
+            ".validate": "$position.matches(/^[0-9]{1,3}$/) && newData.isString() && newData.val().matches(/^[a-z0-9][a-z0-9_-]{0,119}$/)"
+          }
+        },
+        "tickets": {
+          "$invoiceId": {
+            ".validate": "$invoiceId.beginsWith(root.child('userRoles').child(auth.uid).child('branchId').val() + '_') && newData.hasChildren(['ref', 'soldAt', 'status'])",
+            "ref": {
+              ".validate": "newData.isString() && newData.val().length <= 24"
+            },
+            "soldAt": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "eligibleAmount": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "points": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "status": {
+              ".validate": "newData.isString() && (newData.val() == 'available' || newData.val() == 'claimed' || newData.val() == 'expired' || newData.val() == 'online' || newData.val() == 'review' || newData.val() == 'voided')"
+            },
+            "token": {
+              ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{22}$/) && newData.parent().child('status').val() == 'available'"
+            },
+            "generatedAt": {
+              ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+            },
+            "expiresAt": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "recovered": {
+              ".validate": "newData.isBoolean()"
+            },
+            "recoveredAt": {
+              ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+            },
+            "orderRef": {
+              ".validate": "newData.isString() && newData.val().length <= 24"
+            },
+            "claimedAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "goldInvoiceLimits": {

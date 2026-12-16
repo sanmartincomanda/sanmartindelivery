@@ -584,13 +584,18 @@ export const applyGoldInvoiceReturn = async (database, { invoiceId, docId, eligi
 };
 
 // Completes claims left in 'claiming' by a cut connection. Indexed query on
-// goldEarnRegistry.state, bounded by `limit`.
-export const repairStaleGoldClaims = async (database, { now = Date.now(), olderThanMs = 5 * 60 * 1000, limit = 20 } = {}) => {
+// goldEarnRegistry.state, bounded by `limit`. With branchId (the SICAR
+// connector of that branch) only that branch's invoices are touched.
+export const repairStaleGoldClaims = async (
+  database,
+  { now = Date.now(), olderThanMs = 5 * 60 * 1000, limit = 20, branchId = '' } = {}
+) => {
   const snapshot = await database.ref(GOLD_PATHS.registry).orderByChild('state').equalTo('claiming').limitToFirst(limit).get();
   const repaired = [];
   const pending = [];
   snapshot.forEach((child) => {
     const entry = child.val() || {};
+    if (branchId && !String(entry.invoiceId || '').startsWith(`${branchId}_`)) return;
     if (now - (Number(entry.updatedAt) || 0) >= olderThanMs && entry.uid && isSafeInvoiceId(entry.invoiceId)) {
       pending.push(entry);
     }

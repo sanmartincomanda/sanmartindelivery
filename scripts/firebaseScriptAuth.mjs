@@ -98,3 +98,37 @@ export async function ensureAuthenticatedFirebaseSession(options = {}) {
 export async function refreshAuthenticatedFirebaseSession() {
   return ensureAuthenticatedFirebaseSession({ forceRefresh: true });
 }
+
+// A second session with its own account, for a process that must not share
+// the integrator's account: the Miembro Gold connector needs a user with role
+// service and its branchId (decision 17), and the Granada integrator may be
+// signed in with another role. Credentials come only from the environment
+// variables the caller names; nothing has a default password.
+export function createScriptFirebaseSession({ appName, usernameEnv, scopeEnv, passwordEnv, emailEnv, defaultScope = 'service' }) {
+  const app = getApps().find((entry) => entry.name === appName) || initializeApp(FIREBASE_CONFIG, appName);
+  const auth = getAuth(app);
+  let pending = null;
+  const signIn = async () => {
+    if (auth.currentUser) return auth.currentUser;
+    if (pending) return pending;
+    const username = String(process.env[usernameEnv] || '').trim();
+    const scope = String(process.env[scopeEnv] || defaultScope).trim() || defaultScope;
+    const password = String(process.env[passwordEnv] || '');
+    const email = String(process.env[emailEnv] || (username ? buildInternalEmail(username, scope) : '')).trim();
+    if (!email || !password) {
+      throw new Error(`Define ${usernameEnv} (o ${emailEnv}) y ${passwordEnv} en el entorno.`);
+    }
+    pending = signInWithEmailAndPassword(auth, email, resolvePassword(password))
+      .then((credential) => credential.user)
+      .catch((error) => {
+        pending = null;
+        throw error;
+      });
+    return pending;
+  };
+  return {
+    database: getDatabase(app),
+    signIn,
+    getIdToken: async () => (await signIn()).getIdToken(),
+  };
+}
