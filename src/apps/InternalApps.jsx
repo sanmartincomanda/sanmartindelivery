@@ -1,7 +1,7 @@
-import React, { lazy } from 'react';
+import React, { lazy, Suspense } from 'react';
 import ComandaShell from './comanda/ComandaShell.jsx';
 import ManagerShell from './manager/ManagerShell.jsx';
-import LegacyFrame from './shared/LegacyFrame.jsx';
+import LegacyFrame, { ScreenBoundary, ScreenLoading } from './shared/LegacyFrame.jsx';
 import { buildComandaPath, getLegacyViewPath, getStoreSectionPath } from './internalRoutes.js';
 
 /*
@@ -19,6 +19,8 @@ const ConfiguracionView = lazy(() => import('../components/ConfiguracionView'));
 const TiendaVirtualAdminView = lazy(() => import('../components/TiendaVirtualAdminView'));
 const BaseDatosView = lazy(() => import('../components/BaseDatosView'));
 const CrmView = lazy(() => import('../components/CrmView'));
+// New screen built on the shared theme (not an AdminTV screen): no legacy frame.
+const GoldInvoicesScreen = lazy(() => import('./manager/gold/GoldInvoicesScreen.jsx'));
 
 const COMANDA_MODULES = { pedidos: 'lista', cocina: 'cocina', nuevo: 'ingreso' };
 
@@ -153,6 +155,7 @@ export function ManagerApp({
   } else if (screenType === 'users' && role === 'admin') {
     content = <ConfiguracionView key="manager-users" mode="users" username={username} />;
   }
+  const isGoldInvoices = screenType === 'goldInvoices' && role === 'admin';
 
   return (
     <ManagerShell
@@ -166,9 +169,17 @@ export function ManagerApp({
       role={role}
       onLogout={onLogout}
     >
-      <LegacyFrame module={screenType === 'store' ? 'store' : screenType} screenKey={screenType}>
-        {content}
-      </LegacyFrame>
+      {isGoldInvoices ? (
+        <ScreenBoundary key={screenType}>
+          <Suspense fallback={<ScreenLoading />}>
+            <GoldInvoicesScreen />
+          </Suspense>
+        </ScreenBoundary>
+      ) : (
+        <LegacyFrame module={screenType === 'store' ? 'store' : screenType} screenKey={screenType}>
+          {content}
+        </LegacyFrame>
+      )}
     </ManagerShell>
   );
 }

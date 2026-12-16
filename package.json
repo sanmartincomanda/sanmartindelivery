@@ -33,6 +33,7 @@
     "test:gold-invoice": "node scripts/testGoldInvoice.mjs",
     "test:gold-tienda": "node scripts/testGoldTienda.mjs",
     "test:gold-caja": "node scripts/testGoldCaja.mjs",
+    "test:gold-admin": "node scripts/testGoldAdmin.mjs",
     "test:admin-reports": "node scripts/testAdminReports.mjs",
     "test:order-traceability": "node scripts/testOrderTraceability.mjs",
     "test:store-order-source": "node scripts/testStoreOrderSource.mjs",

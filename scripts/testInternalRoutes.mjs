@@ -102,6 +102,20 @@ for (const group of getManagerGroupsForRole('admin')) {
     });
   }
 }
+// Puntos por factura (Miembro Gold with SICAR invoices): admin only.
+check(() => {
+  const route = resolveInternalRoute('/fidelizacion/facturas', 'admin');
+  assert.deepEqual(
+    { app: route.app, screen: route.screen, redirect: route.redirect },
+    { app: 'manager', screen: 'goldInvoices', redirect: null }
+  );
+});
+check(() => assert.equal(resolveInternalRoute('/fidelizacion/facturas', 'branch_admin').redirect, '/sucursal/tienda'));
+check(() => assert.equal(resolveInternalRoute('/fidelizacion/facturas', 'operator').redirect, '/comanda'));
+check(() => assert.equal(resolveInternalRoute('/fidelizacion/facturas', 'gold_display').app, 'none'));
+check(() => assert.equal(resolveInternalRoute('/fidelizacion/facturas', 'client').app, 'none'));
+check(() => assert.ok(!toolIds('branch_admin').includes('fidelizacion/facturas')));
+check(() => assert.equal(resolveInternalRoute('/Fidelizacion/Facturas/', 'admin').redirect, '/fidelizacion/facturas'));
 check(() => assert.equal(resolveInternalRoute('/catalogo', 'admin').redirect, '/catalogo/productos'));
 check(() => assert.equal(resolveInternalRoute('/catalogo/nada', 'admin').redirect, '/catalogo/productos'));
 check(() => assert.equal(resolveInternalRoute('/desconocido', 'admin').redirect, '/inicio/resumen'));
