@@ -19,6 +19,9 @@
   --lp-display: var(--sm-font-display, "Space Grotesk", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif);
   --lp-topbar: var(--cm-topbar-h, 64px);
   display: grid;
+  /* One column as wide as the screen: the status filters scroll sideways
+     instead of widening the page (on phones they cut off the orders). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   color: var(--lp-text);
   font: 400 14px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -390,6 +393,15 @@
 .lp-tag--warn { border-color: #f0d79f; background: #fff3dc; color: #7f4c00; }
 .lp-tag--danger { border-color: #e8c4ca; background: #f7edef; color: #8d1d2c; }
 
+/* Payment method: one color per method, as in the previous card list. */
+.lp-tag--pay { font-weight: 700; }
+.lp-tag--pay svg { flex: none; }
+.lp-tag--pay[data-pay="cash"] { border-color: #bfe3d0; background: #e3f5ec; color: #08704c; }
+.lp-tag--pay[data-pay="card"] { border-color: #c9d8f5; background: var(--lp-blue-tint); color: #0039a6; }
+.lp-tag--pay[data-pay="link"] { border-color: #dacdf6; background: #f2edfd; color: #5527ad; }
+.lp-tag--pay[data-pay="transfer"] { border-color: #f0d79f; background: #fff3dc; color: #7f4c00; }
+.lp-tag--pay[data-pay="credit"] { border-color: #efc5d8; background: #fcecf3; color: #99174f; }
+
 .lp-empty {
   padding: 40px 16px;
   border: 1px dashed var(--lp-line-strong);
@@ -545,8 +557,36 @@
   overflow-wrap: anywhere;
 }
 
-.lp-customer__code {
+.lp-customer__info .lp-customer__code {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  justify-self: start;
+  margin-top: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--lp-line-strong);
+  border-radius: 6px;
+  background: var(--lp-surface-2);
+  color: var(--lp-text);
+}
+
+.lp-customer__code small {
+  color: var(--lp-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lp-customer__code b {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-customer__info .lp-customer__code.is-empty {
+  border-style: dashed;
+  color: var(--lp-muted);
   font-size: 13px;
 }
 

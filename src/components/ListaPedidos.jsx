@@ -215,6 +215,40 @@ const getModalityLabel = (pedido = {}) => {
   return 'Delivery';
 };
 
+// Payment method as the order stores it ("Efectivo" when missing), with the
+// colors of the previous card list: cash green, card blue, payment link
+// purple, transfer orange and credit pink.
+const getPaymentLabel = (pedido = {}) => String(pedido.metodoPago || '').trim() || 'Efectivo';
+
+// Manual orders store "-" when the customer has no code.
+const getCustomerCode = (pedido = {}) => {
+  const code = String(pedido.clienteCodigo || '').trim();
+  return code && code !== '-' ? code : '';
+};
+
+const getPaymentTone = (method = '') => {
+  const value = String(method || '').trim().toUpperCase();
+  if (!value || value.includes('EFECTIVO')) return 'cash';
+  if (value.includes('LINK')) return 'link';
+  if (value.includes('TRANSFER')) return 'transfer';
+  if (value.includes('CREDITO') || value.includes('CRÉDITO')) return 'credit';
+  if (value.includes('POS') || value.includes('TARJETA')) return 'card';
+  return 'other';
+};
+
+const PaymentTag = ({ pedido }) => {
+  const label = getPaymentLabel(pedido);
+  return (
+    <span className="lp-tag lp-tag--pay" data-pay={getPaymentTone(label)}>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+        <rect x="2" y="5" width="20" height="14" rx="2" />
+        <path d="M2 10h20" />
+      </svg>
+      {label}
+    </span>
+  );
+};
+
 const hasOrderDiscount = (pedido = {}) =>
   Number(pedido.descuentoCupon || 0) > 0 || Boolean(pedido.discountBenefit);
 
@@ -793,7 +827,7 @@ export default function ListaPedidos({ pedidos = [] }) {
           className="lp-row__open"
           onClick={() => openOrderDetail(pedido.firebaseKey)}
           aria-current={isSelected ? 'true' : undefined}
-          aria-label={`Pedido ${formatOrderNumber(pedido)}, ${pedido.cliente || 'sin nombre'}, ${view.config.label}`}
+          aria-label={`Pedido ${formatOrderNumber(pedido)}, ${pedido.cliente || 'sin nombre'}, ${view.config.label}, pago ${getPaymentLabel(pedido)}`}
         >
           <span className="lp-row__top">
             <strong className="lp-row__number">#{formatOrderNumber(pedido)}</strong>
@@ -807,6 +841,7 @@ export default function ListaPedidos({ pedidos = [] }) {
             )}
           </span>
           <span className="lp-row__meta">
+            <PaymentTag pedido={pedido} />
             <span className="lp-tag">{getOrderTraceChannelLabel(pedido)}</span>
             {view.pickupOrder && <span className="lp-tag">Retiro en tienda</span>}
             {view.routeOrder && (
@@ -913,7 +948,14 @@ export default function ListaPedidos({ pedidos = [] }) {
               <strong>{pedido.cliente || 'Sin nombre'}</strong>
               {pedido.telefono && <span>{pedido.telefono}</span>}
               {pedido.direccion && pedido.direccion !== '-' && <span>{pedido.direccion}</span>}
-              <span className="lp-customer__code">{pedido.clienteCodigo || 'Sin código'}</span>
+              {getCustomerCode(pedido) ? (
+                <span className="lp-customer__code">
+                  <small>Código</small>
+                  <b>{getCustomerCode(pedido)}</b>
+                </span>
+              ) : (
+                <span className="lp-customer__code is-empty">Sin código</span>
+              )}
             </div>
             <div className="lp-customer__contact">
               {pedido.telefono && (
@@ -948,7 +990,7 @@ export default function ListaPedidos({ pedidos = [] }) {
             </div>
             <div>
               <dt>Pago</dt>
-              <dd>{pedido.metodoPago || 'Efectivo'}</dd>
+              <dd><PaymentTag pedido={pedido} /></dd>
             </div>
             <div>
               <dt>Repartidor</dt>
