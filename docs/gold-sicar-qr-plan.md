@@ -206,7 +206,7 @@ Corre en cada sucursal, no solo en Granada, porque cada una tiene su SICAR.
 **Reconexión.** Al volver, lee todo lo pendiente desde el cursor, sin duplicados, porque `{sucursal}_{instancia}_{ven_id}` es la llave del registro.
 
 - Lo de hace menos de 30 minutos (decisión pendiente 8) entra a la cola.
-- Lo más viejo queda como `missed`: visible en el administrador, sin mostrarse en el monitor. Un administrador puede recuperarlo de forma excepcional.
+- Lo más viejo se registra con `recovered: true`: aparece en la lista Hoy/Ayer de la pantalla y se puede mostrar a mano, pero nunca pasa solo al QR principal.
 
 **Elegibilidad.** Entra a la cola una venta que cumple todo esto:
 
@@ -231,6 +231,117 @@ Los descuentos de encabezado se tratan según V1/V4. El conector calcula los pun
 - `displayId`, la pantalla de caja que muestra su QR (por ejemplo `granada_caja3`), si la caja tiene una. El reclamo lo usa para marcar el ticket de esa pantalla.
 
 **Versión de la fórmula.** Se agrega `storeRewardSettings.formulaVersion`, que el administrador actualiza al cambiar la equivalencia. Un cambio posterior **no recalcula** facturas ya registradas ni movimientos anteriores.
+
+### Implementado (rama `feature/gold-conector`, 16 de diciembre de 2026)
+
+Local, sin publicar y sin correr contra un SICAR ni un Firebase reales. Archivos:
+
+- `scripts/goldInvoiceConnector.mjs`: el conector;
+- `scripts/goldSicarQueries.mjs`: **todo** el SQL de SICAR, en un solo lugar;
+- `netlify/functions/_shared/goldConnectorActions.mjs`: las acciones del conector en `gold-invoice`;
+- `scripts/sicarBridgeServer.mjs`: lo carga.
+
+**Llaves.** Corre solo con las tres encendidas:
+
+1. `"enableGoldInvoices": true` en `sicar.local.json`;
+2. `goldInvoiceSettings.enabled` en Firebase;
+3. la caja dentro de `goldInvoiceSettings.scope`.
+
+Sin la primera ni siquiera se carga. Una configuración inválida lo deja apagado y el integrador sigue igual.
+
+**Configuración en `sicar.local.json`** (la PC de cada sucursal; el archivo no se sube al repositorio):
+
+| Llave | Qué es |
+| --- | --- |
+| `goldInvoiceMode` | `shadow` (predeterminado) o `live` |
+| `goldInvoiceInstanceId` | instancia de SICAR de la sucursal (predeterminado `1`) |
+| `goldInvoiceDisplays` | por caja: `{ "3": { "displayId": "granada_caja3", "label": "Caja 3" } }`; el `displayId` empieza con la sucursal |
+| `goldInvoiceMysql` | `{ "user": "csm_gold_ro", "password": "…" }`; nunca `root`. La clave pasa a `mysql.exe` en `MYSQL_PWD`, no en la línea de comandos |
+| `goldInvoiceSicar` | las columnas que confirme el diagnóstico (abajo) y `"confirmed": true` |
+| `goldInvoiceFunctionUrl` | opcional; por omisión la función de la tienda |
+
+Si la cuenta de Firebase del integrador no es la de servicio de la sucursal, el conector usa otra cuenta, definida en el entorno de la PC: `SICAR_GOLD_FIREBASE_USERNAME` (o `SICAR_GOLD_FIREBASE_EMAIL`), `SICAR_GOLD_FIREBASE_SCOPE` (por omisión `service`) y `SICAR_GOLD_FIREBASE_PASSWORD`.
+
+**Cuenta de Firebase (decisión 17).** Al arrancar, el conector lee su propio `userRoles/{uid}` y se niega a correr si no tiene `role: service` y el `branchId` de la sucursal. Una sesión de administrador también se rechaza.
+
+> **Ojo:** el integrador de Granada probablemente entra hoy como administrador. `firebaseScriptAuth.mjs` usa por omisión el usuario `admin` con alcance `admin`, y `storeRewardsSync` consulta `orders` por `fecha`, que las reglas solo permiten al administrador. Por eso existen las variables `SICAR_GOLD_FIREBASE_*`.
+
+**Modo sombra.** Lee SICAR, calcula y clasifica igual que en vivo, pero no escribe nada que vea un cliente ni la pantalla. Deja:
+
+- un registro local, `tmp/gold-invoice-shadow.{sucursal}.jsonl`, sin códigos ni nombres de clientes;
+- contadores por día en `goldConnectorState/{sucursal}/shadow/days/{AAAA-MM-DD}`, de los últimos 14 días: facturas, elegibles, puntos, en línea, en revisión, sin puntos, no válidas, fuera de alcance, anuladas después.
+
+**Modo en vivo** (se niega a arrancar sin `goldInvoiceSicar.confirmed` y la columna de caja):
+
+- **Cursor.** `tmp/gold-invoice-cursor.{sucursal}.json` (se escribe entero y luego se renombra), con `startVenId = MAX(ven_id)` al activar. Cambiar de modo o de instancia arranca de nuevo desde el máximo de ese momento. Avanza después de cada factura **confirmada por Firebase**. Si Firebase no responde, el registro espera y el cursor no pasa de ahí. Al volver se relee desde el cursor; la llave `{sucursal}_{instancia}_{ven_id}` evita duplicados.
+- **Ritmos.** Ventas nuevas cada 5 s (de a 50); estados cada 60 s; la pantalla cada 2 s; latido (`lastConnectorSyncAt`) cada 30 s; limpieza cada 10 min.
+- **Elegibilidad.** Una venta se omite en estos casos:
+  - anulada al detectarla;
+  - con un estado no válido;
+  - de una caja fuera de alcance;
+  - con el programa apagado;
+  - vendida antes de la activación;
+  - por debajo de 1 punto.
+
+  Con el programa apagado las ventas se saltan y el cursor avanza: al encenderlo no aparecen QR de lo vendido mientras estaba apagado. Las de un estado de `pendingStatuses` se vigilan hasta un día y se registran si pasan a válidas.
+- **Monto.** Fórmula 2 (`goldInvoiceCore`):
+  - líneas sin servicio ni envío;
+  - monto sin IVA (`lineNetColumn`, o el IVA de `articuloimpuesto` si no hay columna);
+  - el descuento de la factura se pasa a monto sin IVA con la proporción de la factura cuando `headerDiscountIncludesTax`.
+- **Estado de cada factura registrada:**
+  - **`claimable`:** solo esta recibe un token (`mintGoldToken`; se guarda el hash en `goldInvoiceTokens`);
+  - **`linked_online`:** la venta viene de una cotización de `sicarLinkedQuotes` de la sucursal (con `quoteLinkColumn`, por coincidencia exacta);
+  - **`review`:**
+    - `possible_online_order`: sin esa columna, una cotización del mismo día con el mismo cliente con nombre o el mismo total (±0,50);
+    - `named_customer_without_store_code`: un cliente con nombre cuyo código no empieza con `TV-`.
+- **Escritura.** Una sola actualización atómica: `goldInvoices/{id}` (con `displayId`), el ticket en `goldDisplays/{displayId}/tickets/{id}` y `goldInvoiceTokens/{hash}`. `generatedAt` y `expiresAt` usan la hora del servidor.
+- **Pantalla.** El contrato de "Nodo de la pantalla", completo:
+  - `current` y la cola: 20 s mínimo con fila, 3 min solo, 4 s de "Puntos acreditados";
+  - las recuperadas nunca pasan a `current`;
+  - `tickets` de hoy y ayer (lo anterior se borra);
+  - una `available` vencida pasa a `expired` sin token;
+  - `voided` al anular;
+  - `label`, `programEnabled` y `lastConnectorSyncAt`.
+- **Anulaciones, devoluciones y reclamos cortados.** El conector no toca saldos. Llama a la función `gold-invoice` con su token de sesión:
+  - `connector_void`: anulación;
+  - `connector_return`: devolución, con el monto devuelto sin IVA y el número de documento;
+  - `connector_repair`: reparar reclamos cortados.
+
+  La función exige `role: service` y su `branchId`, y solo acepta facturas de esa sucursal. Funcionan con el programa apagado, porque una anulación debe aplicarse igual. `lastStatusCheckAt`, que el reclamo exige fresco (503 `CONNECTOR_STALE`), se escribe solo si no quedó una anulación sin avisar.
+- **No escribe** `goldPendingInvoices` (no sabe a qué cuenta corresponde un código de SICAR) ni el cliente en SICAR (decisiones 3, 4 y 11, bloqueadas).
+
+**Lo que el diagnóstico debe confirmar** (`goldInvoiceSicar`; entre corchetes, las secciones del informe de `sicarGoldDiagnostico.mjs`):
+
+| Llave | Qué es | Informe | Verificación |
+| --- | --- | --- | --- |
+| `tillColumn` | columna de `venta` con la caja; **obligatoria** para vivo | A3, A4, C1 | V1, V12 |
+| `folioColumn` | folio impreso que ve el cliente (si falta, `ven_id`) | A3, A4, D1 | V1, V12 |
+| `lineNetColumn` | importe de `detallev` sin IVA después del descuento de línea (supuesto `importeSin`, como `detallecot`) | A6 | V4 |
+| `headerDiscountColumn`, `headerDiscountIncludesTax` | descuento de la factura y si trae IVA | A4, B1 | V1, V4 |
+| `pendingStatuses` | estados (además de 1 y −1) que pueden volverse venta válida | A8, B3 | V3 |
+| `genericCustomerIds` | `cli_id` de Público en general (supuesto `[1]`) | F1 | V9 |
+| `quoteLinkColumn` | columna de `venta` con la cotización de origen; sin ella, los pedidos en línea a Público en general se detectan solo por el total | A4, A7, E1, E2 | V7 |
+| `returns` | tablas de devolución (encabezado: documento, venta, estado; líneas: documento, artículo, importe sin IVA). Sin ellas no se procesan devoluciones parciales | A2, A3, G* | V5, V6 |
+
+Además: que `ven_id` crece con el tiempo [A5, A10], los disparadores o eventos que cambian una venta ya creada [A11, A12] (V8, V11) y el pico por hora y caja para el tamaño de lote [A9, C2] (V13). Al leer el informe se pone `"confirmed": true`.
+
+**Usuario MySQL.** `csm_gold_ro` con `SELECT` en `venta`, `detallev`, `articulo`, `articuloimpuesto`, `impuesto`, `cliente`, `cotizacion` y las tablas de devolución que confirme G*. Se crea a mano en cada PC con autorización.
+
+**Instalación.** El conector importa `netlify/functions/_shared/goldInvoiceLedger.mjs` y `src/services/*`, así que la PC necesita el repositorio completo, no solo `scripts/`.
+
+**Pruebas.** `npm run test:gold-connector`, con un SICAR simulado y el emulador (`firebase.gold-connector-test.json`, proyecto `demo-gold-connector`, puertos 19380 a 19382). Cubre:
+
+- la configuración, las fechas y el SQL (solo lectura, identificadores validados);
+- las reglas y sus negaciones;
+- las acciones;
+- el modo sombra;
+- en vivo:
+  - una ráfaga de ventas, reclamo y "Puntos acreditados", tiempos de la pantalla;
+  - reinicio, Firebase caído, escritura atascada, confirmación perdida y caída;
+  - recuperadas y pedidos en línea;
+  - anulaciones antes y después del reclamo, devoluciones parciales y totales, pendiente que pasa a válida;
+  - función caída (`CONNECTOR_STALE`), programa apagado, pantalla en espera, limpieza;
+  - ningún dato personal.
 
 ---
 
@@ -730,11 +841,36 @@ Sin publicar. No necesita SICAR: lee el nodo de la pantalla de arriba.
 - **El dueño de una factura lo decide solo el servidor.** En un mismo proceso, una lectura de una ruta vigilada y la primera pasada de una transacción incluyen escrituras que el servidor todavía no aceptó. Un reclamo podía contestar "ya usada" al dueño real (la falla intermitente de la prueba de dos cuentas), y en teoría acreditar a quien todavía no había ganado. Ahora ninguna transacción del libro se cancela por lo que ve: vuelve a escribir el mismo valor y el servidor lo confirma o la repite con su valor. El registro se consulta así (`confirmedRegistry`) y el abono pasa siempre por su transacción. La prueba nueva usa una segunda app sin conexión y falla con el código anterior.
 - **El reclamo marca el ticket de la pantalla** (sección 4, "Nodo de la pantalla").
 
+### Hecho: conector (rama `feature/gold-conector`, 16 de diciembre de 2026)
+
+Local, sin publicar; nada corrió contra SICAR ni Firebase reales. El detalle está en la sección 3, en "Implementado".
+
+- **Conector** con modo sombra y en vivo. Todo el SQL está en `scripts/goldSicarQueries.mjs`, con marcas de lo que falta confirmar.
+- **Escritura con la cuenta de servicio de la sucursal** (decisión 17), con reglas nuevas en `firebase.database.rules.json`:
+  - `goldInvoiceSettings`: lectura de `service`;
+  - `goldInvoices/$invoiceId`: `service` lee y **crea** (no modifica ni borra) solo las de su sucursal (`{sucursal}_`), con todos los campos validados; una `claimable` exige su token en la misma escritura;
+  - `goldInvoiceTokens/$tokenHash`: `service` solo crea, nunca lee. Cada lado comprueba al otro en la misma escritura;
+  - `goldConnectorState/$branchId`: `service` lee y escribe solo la suya, con campos fijos;
+  - `goldDisplays/$displayId`: `service` lee y escribe solo las de su sucursal, con campos y estados fijos; la cuenta `gold_display` sigue leyendo solo la suya.
+
+  Las pruebas demuestran las negaciones: otra sucursal, cliente, pantalla, modificar o borrar una factura, `claimable` sin token, token sin factura, campos de más, `points` decimal y leer tokens.
+- **Acciones nuevas en `gold-invoice`:** `connector_void`, `connector_return` y `connector_repair`. Piden el token de sesión, rol `service` y su sucursal; `repairStaleGoldClaims` acepta `branchId`.
+- **Sesión aparte opcional** para el conector (`createScriptFirebaseSession` en `firebaseScriptAuth.mjs`), sin cambiar la del integrador.
+- **Pruebas:** `npm run test:gold-connector`, 219 comprobaciones.
+
+**Para el entregable de reglas:** `entregas/firebase-gold/reglas-firebase-con-gold.json` (fuera de este repositorio) debe sumar las reglas de `service` de arriba, en estas rutas:
+
+- `goldInvoiceSettings/.read`;
+- `goldInvoices/$invoiceId`;
+- `goldInvoiceTokens/$tokenHash`;
+- `goldConnectorState/$branchId`;
+- `goldDisplays/$displayId`.
+
 ### Pendiente
 
-1. **Diagnóstico de Granada** (informe de `sicarGoldDiagnostico.mjs`) y usuario de solo lectura en la PC de SICAR.
-2. **Conector** en el integrador: detectar facturas, generar el token, pasar las líneas a la fórmula 2, revisar anulaciones y devoluciones y llamar a las ayudas de arriba. Modo sombra en diciembre. Hay que decidir cómo escribe en Firebase: el integrador hoy usa una cuenta de servicio con el SDK del navegador, y estas reglas solo permiten el Admin SDK.
-3. **Pantalla de caja**: la app ya existe y el reclamo ya marca su ticket (arriba). Falta que el conector escriba el nodo de la pantalla y el `displayId` de cada factura, crear las cuentas reales y probarla en la laptop de la Caja 3.
+1. **Diagnóstico de Granada** (informe de `sicarGoldDiagnostico.mjs`), usuario `csm_gold_ro` en la PC de SICAR y llenar `goldInvoiceSicar` (tabla de la sección 3).
+2. **Cuenta de servicio de Granada** para el conector. Si el integrador entra como administrador, crear la cuenta (`role: service`, `branchId: granada`) y ponerla en `SICAR_GOLD_FIREBASE_*`. Desplegar las reglas nuevas. Luego, modo sombra en la PC, unos días, comparando los contadores con el cierre de caja.
+3. **Pantalla de caja**: el conector ya escribe el nodo y el `displayId`. Falta crear las cuentas reales y probarla en la laptop de la Caja 3.
 4. **Cambio del cliente en SICAR** para facturas a Público en general, después del diagnóstico y con el visto bueno del contador.
 5. **Pedidos online** en `storeRewardsSync`: pasar a la fórmula 2 desde la activación, permitir saldo negativo en anulaciones y consultar `goldEarnRegistry` para no sumar dos veces.
 6. **Vencimiento**: la tarea diaria que aplica el cálculo, guarda el estado por cuenta y manda el aviso. Ojo: las transacciones de `src/services/storeRewards.js` (pedidos online, canjes) vuelven a escribir la cuenta con `normalizeStoreRewardAccount`, que solo conserva los campos que conoce. Todo campo nuevo de la cuenta (como `goldExpiryNotice`, que ya está) debe agregarse ahí, o guardarse en un nodo aparte; si no, el siguiente pedido online lo borra.
