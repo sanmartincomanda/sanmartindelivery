@@ -1,0 +1,379 @@
+/*
+ * Delivery Manager › Puntos por factura. Loaded only with this screen; uses
+ * the shared tokens of internalTheme.css and manager.css (sm-*, dm-*).
+ */
+.gi-page .gi-pad {
+  padding: 14px 16px;
+}
+
+.gi-program {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+.gi-program > p {
+  max-width: 72ch;
+  color: var(--sm-text-2);
+}
+
+.gi-program > p strong {
+  color: var(--sm-text);
+}
+
+.gi-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+
+.gi-facts div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gi-facts dt {
+  color: var(--sm-muted);
+  font-size: var(--sm-fs-xs);
+  font-weight: 600;
+}
+
+.gi-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.gi-facts--fixed {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  padding: 12px 14px;
+  border: 1px solid var(--sm-line);
+  border-radius: var(--sm-r-sm);
+  background: var(--sm-surface-2);
+}
+
+.gi-facts--fixed dd {
+  color: var(--sm-text-2);
+  font-weight: 400;
+}
+
+.gi-blockers {
+  padding: 10px 12px;
+  border-radius: var(--sm-r-sm);
+  background: var(--sm-warn-bg);
+  color: var(--sm-warn);
+}
+
+.gi-blockers ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.gi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.gi-program .gi-actions {
+  justify-content: flex-start;
+}
+
+.gi-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--sm-r-sm);
+  font-weight: 600;
+}
+
+.gi-notice--ok {
+  background: var(--st-ready-bg);
+  color: var(--st-ready-fg);
+}
+
+.gi-notice--error {
+  margin: 12px 16px;
+  background: var(--st-cancel-bg);
+  color: var(--st-cancel-fg);
+}
+
+.gi-program .gi-notice--error,
+.gi-settings .gi-notice--error,
+.gi-sheet .gi-notice--error {
+  margin: 0;
+}
+
+.gi-notice--info {
+  background: var(--sm-blue-tint);
+  color: var(--sm-blue);
+}
+
+.gi-error {
+  color: var(--sm-danger);
+  font-size: var(--sm-fs-xs);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.gi-settings {
+  display: grid;
+  gap: 18px;
+  padding: 16px;
+}
+
+.gi-settings .sm-input[aria-invalid="true"] {
+  border-color: var(--sm-danger);
+}
+
+.gi-scope {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.gi-scope legend {
+  padding: 0;
+  margin-bottom: 4px;
+  color: var(--sm-text-2);
+  font-size: var(--sm-fs-sm);
+  font-weight: 600;
+}
+
+.gi-scope__empty {
+  color: var(--sm-muted);
+}
+
+.gi-scope__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gi-scope__list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 12px;
+  border: 1px solid var(--sm-line-strong);
+  border-radius: 999px;
+  background: var(--sm-surface-2);
+  font-weight: 600;
+}
+
+.gi-scope__list .sm-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: var(--sm-fs-sm);
+}
+
+.gi-scope__add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gi-scope__add .sm-select {
+  width: auto;
+  min-width: 150px;
+}
+
+.gi-scope__add > label {
+  display: flex;
+}
+
+.gi-scope__till {
+  flex: 0 1 180px;
+}
+
+/* index.css gives every input a bottom margin and every button a top margin;
+   these rows center their controls. */
+.gi-scope__till .sm-input {
+  margin-bottom: 0;
+}
+
+.gi-scope__add .sm-btn,
+.gi-scope__list .sm-btn {
+  margin-top: 0;
+}
+
+.gi-ref strong,
+.gi-ref .dm-note:first-of-type {
+  white-space: nowrap;
+}
+
+.gi-days {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--sm-line-strong);
+  border-radius: var(--sm-r-sm);
+  background: var(--sm-surface-2);
+}
+
+.gi-days button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sm-text-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gi-days button[aria-pressed="true"] {
+  background: var(--sm-surface);
+  box-shadow: 0 1px 2px rgba(7, 30, 53, 0.16);
+  color: var(--sm-text);
+}
+
+.gi-toolbar {
+  padding: 12px 16px;
+}
+
+.gi-summary {
+  padding: 0 16px 10px;
+}
+
+.gi-stale {
+  max-width: 260px;
+  margin-top: 4px;
+  white-space: normal;
+}
+
+.gi-sheet {
+  display: grid;
+  gap: 14px;
+}
+
+.gi-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--sm-text-2);
+}
+
+.gi-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--sm-line-strong);
+  border-radius: var(--sm-r-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gi-check input,
+.gi-option input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--sm-blue);
+}
+
+.gi-detail__facts {
+  border: 1px solid var(--sm-line);
+  border-radius: var(--sm-r-sm);
+}
+
+.gi-detail__facts div + div {
+  border-top: 1px solid var(--sm-line);
+}
+
+.gi-detail__facts dd {
+  text-align: right;
+}
+
+.gi-subhead {
+  margin-top: 4px;
+  font-family: var(--sm-font-display);
+  font-size: var(--sm-fs-lg);
+  font-weight: 600;
+}
+
+.gi-mono {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: var(--sm-fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.gi-history {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.gi-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sm-line);
+}
+
+.gi-detail__actions .gi-subhead {
+  flex-basis: 100%;
+}
+
+.gi-options {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gi-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--sm-line-strong);
+  border-radius: var(--sm-r-sm);
+  cursor: pointer;
+}
+
+.gi-option input {
+  margin-top: 2px;
+}
+
+.gi-option span {
+  display: grid;
+  gap: 2px;
+}
+
+.gi-option small {
+  color: var(--sm-muted);
+}
+
+.gi-option:has(input:checked) {
+  border-color: var(--sm-blue);
+  background: var(--sm-blue-tint);
+}
+
+@media (max-width: 640px) {
+  .gi-toolbar {
+    padding: 12px;
+  }
+
+  .gi-scope__till {
+    flex: 1 1 140px;
+  }
+
+  .gi-detail__facts div {
+    align-items: flex-start;
+  }
+}

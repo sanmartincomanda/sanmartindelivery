@@ -36,6 +36,7 @@
     "test:gold-connector": "node scripts/testGoldConnector.mjs",
     "test:gold-online": "node scripts/testGoldOnline.mjs",
     "test:gold-expiry": "node scripts/testGoldExpiry.mjs",
+    "test:gold-admin": "node scripts/testGoldAdmin.mjs",
     "test:admin-reports": "node scripts/testAdminReports.mjs",
     "test:order-traceability": "node scripts/testOrderTraceability.mjs",
     "test:store-order-source": "node scripts/testStoreOrderSource.mjs",

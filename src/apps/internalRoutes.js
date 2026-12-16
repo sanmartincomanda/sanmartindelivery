@@ -39,6 +39,8 @@ const COMANDA_PATHS = { pedidos: '/comanda', cocina: '/comanda/cocina', nuevo: '
  *   customers   -> BaseDatosView (clientes de tienda virtual y manuales)
  *   reports     -> CrmView (rendimiento, historial y trazabilidad)
  *   users       -> ConfiguracionView mode="users" (usuarios, cocina, preparadores, entregadores)
+ *   goldInvoices -> Puntos por factura (new: Miembro Gold with SICAR invoices,
+ *                   docs/gold-sicar-qr-plan.md; admin only)
  * `legacy` is the AdminTV view that showed it before.
  */
 export const MANAGER_GROUPS = Object.freeze([
@@ -93,6 +95,7 @@ export const MANAGER_GROUPS = Object.freeze([
     icon: 'loyalty',
     tools: [
       { id: 'gold', label: 'Miembro Gold', screen: 'store:recompensas', roles: ['admin'], legacy: 'beneficios' },
+      { id: 'facturas', label: 'Puntos por factura', screen: 'goldInvoices', roles: ['admin'] },
       { id: 'descuentos', label: 'Descuentos por cliente', screen: 'store:descuentos', roles: ['admin'] },
       { id: 'regalo', label: 'Regalo de primera compra', screen: 'store:regalias', roles: ['admin'] },
     ],

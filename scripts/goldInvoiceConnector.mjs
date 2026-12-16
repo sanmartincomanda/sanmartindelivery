@@ -27,7 +27,7 @@
 // invoice.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { equalTo, get, onValue, orderByChild, query, ref, serverTimestamp, update } from 'firebase/database';
+import { equalTo, get, onValue, orderByChild, query, ref, runTransaction, serverTimestamp, update } from 'firebase/database';
 import { mintGoldToken } from '../netlify/functions/_shared/goldInvoiceLedger.mjs';
 import {
   GOLD_FORMULA_VERSION,
@@ -667,22 +667,36 @@ export function createGoldInvoiceConnector({
   };
 
   // Tickets of today and yesterday only; an available ticket past its
-  // validity turns expired and loses its token.
+  // validity turns expired and loses its token. The expiry is a transaction
+  // on the server's copy: an administrator may have just recovered the
+  // ticket with a new QR (gold-invoice adminRecover), and the listener's copy
+  // can still show the old expiresAt.
+  const expireTicket = (ticketPath, at) =>
+    runTransaction(ref(database, ticketPath), (ticket) => {
+      if (ticket == null) return null;
+      if (ticket.status !== 'available' || !(Number(ticket.expiresAt) > 0) || at < Number(ticket.expiresAt)) return ticket;
+      const { token, ...rest } = ticket;
+      return { ...rest, status: 'expired' };
+    });
+
   const housekeepDisplays = async () => {
     const at = serverNow();
     const yesterday = managuaDayKey(at - DAY);
     for (const [displayId, display] of runtime.displays) {
       const tickets = display.node?.tickets || {};
       const updates = {};
+      const expiring = [];
       Object.entries(tickets).forEach(([invoiceId, ticket]) => {
         const day = managuaDayKey(Number(ticket?.soldAt) || Number(ticket?.generatedAt) || 0);
         if (day < yesterday) updates[`tickets/${invoiceId}`] = null;
         else if (ticket?.status === 'available' && Number(ticket.expiresAt) > 0 && at >= Number(ticket.expiresAt)) {
-          updates[`tickets/${invoiceId}/status`] = 'expired';
-          updates[`tickets/${invoiceId}/token`] = null;
+          expiring.push(invoiceId);
         }
       });
       if (Object.keys(updates).length) await update(ref(database, `${GOLD_PATHS.displays}/${displayId}`), updates);
+      for (const invoiceId of expiring) {
+        await expireTicket(`${GOLD_PATHS.displays}/${displayId}/tickets/${invoiceId}`, at);
+      }
     }
   };
 
