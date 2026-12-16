@@ -866,7 +866,7 @@ Local, sin publicar; nada corrió contra SICAR ni Firebase reales. El detalle es
 - **Sesión aparte opcional** para el conector (`createScriptFirebaseSession` en `firebaseScriptAuth.mjs`), sin cambiar la del integrador.
 - **Pruebas:** `npm run test:gold-connector`, 219 comprobaciones.
 
-**Para el entregable de reglas:** `entregas/firebase-gold/reglas-firebase-con-gold.json` (fuera de este repositorio) debe sumar las reglas de `service` de arriba, en estas rutas:
+**Entregable de reglas:** `entregas/firebase-gold/reglas-firebase-con-gold.json` (fuera de este repositorio) ya las incluye desde la versión del 16 de diciembre (ver "Hecho: ramas unidas"). Son las reglas de `service` de arriba, en estas rutas:
 
 - `goldInvoiceSettings/.read`;
 - `goldInvoices/$invoiceId`;
@@ -889,7 +889,7 @@ Local y apagado. No se publicó nada, no se desplegaron reglas y no se tocaron d
   - **Cálculo:** desde la última ganancia que todavía tiene puntos, o desde la activación si es más reciente. Después de 3 meses quita 100 por mes, se detiene en 0 y nunca toca los reservados ni un saldo negativo. Los meses que pasan con solo puntos reservados se consumen sin quitar nada. Aviso una semana antes en `goldExpiryNotice = { at, points }`, que se borra al ganar. Cada descuento es un movimiento "Vencimiento" (`type: 'expired'`) con llave `exp_{anchorAt}_{mes}`; si una corrida se corta, la siguiente escribe el movimiento que falta (`goldExpiryState.unrecorded`).
   - **Apagar y volver a encender** nunca quita de golpe los meses en que estuvo apagado (`goldExpiryJob/enabledSince`).
   - Campos nuevos de la cuenta, que `normalizeStoreRewardAccount` conserva: `goldExpiryCheckAt`, `goldExpiryState` y `goldLastManualEarnAt`. El registro de cada abono guarda `awardedAt`, `formulaVersion` y `eligibleAmount`.
-- **Reglas nuevas** (en `firebase.database.rules.json`; **deben sumarse al paquete de reglas de Gold** antes de desplegar):
+- **Reglas nuevas** (en `firebase.database.rules.json`; ya están en el paquete de reglas de Gold del 16 de diciembre):
   - `goldInvoiceSettings`: también la lee el rol `service`;
   - `goldEarnRegistry/order_*`: el integrador (administrador o `service`) crea y actualiza solo su entrada `source: 'online'` del mismo pedido y cliente, la lee una por una y nunca toca las de facturas ni lista el registro;
   - `storeRewardAccounts`: `.indexOn: ["goldExpiryCheckAt"]`, y `goldLastManualEarnAt` debe ser una hora que no esté en el futuro;
@@ -916,6 +916,17 @@ Sin publicar y sin desplegar nada. El programa sigue apagado: la pantalla solo c
   - `adminResolve`: una factura en revisión queda "Puede reclamarse" (vuelve a disponible, reinicia los intentos fallidos y recibe un QR nuevo con la vigencia completa en su ticket de la pantalla, porque el conector no genera QR para una factura en revisión; el anterior deja de servir y, como al recuperar, el ticket tiene que existir) o "Es de un pedido en línea" (`linked_online`; la pantalla muestra "Ya sumó online"). También pide motivo.
   - **Con el conector:** después de una recuperación el ticket de la pantalla tiene un token nuevo. El conector solo escribe un ticket completo al registrar la factura; después cambia campos sueltos. Al vencer un ticket lo hace con una transacción sobre la copia del servidor, para no borrar un QR que el administrador acaba de recuperar.
 - **Pruebas:** `npm run test:gold-admin` con los emuladores (`firebase.gold-admin-test.json`, proyecto `demo-gold-admin`, puertos 19390 a 19393) y Playwright: modelo, reglas, acciones de la función (sin sesión, sin rol, motivos, estados, sin escrituras a medias) y el navegador (permisos por rol, apagado, errores de validación, cajas, guardar, encender y apagar con confirmación, conectores, listas, detalle, recuperar y resolver, un reclamo real con el token recuperado, sin tokens en la página, solo lecturas acotadas y teléfono sin desbordes). `test:internal-routes` suma los permisos de la ruta nueva.
+
+### Hecho: ramas unidas (16 de diciembre de 2026)
+
+`feature/gold-conector`, `feature/gold-online-vencimiento` y `feature/gold-admin` quedaron unidas en `feature/gold-sicar-qr`. Local, sin publicar.
+
+- **Un solo campo para el pedido online de una factura:** `orderKey`, que escribe el conector (pedido seguro o posible) y que el libro usa al reclamar para no abonar dos veces.
+- **Error del conector:** Puntos por factura lee `lastError` (texto) y `lastErrorAt`, como los escribe el conector y los validan las reglas.
+- **Resolver una revisión como reclamable** genera un QR nuevo en el ticket de la pantalla, porque el conector no genera QR para facturas en revisión.
+- **El conector vence un ticket con una transacción** sobre la copia del servidor, para no borrar un QR recién recuperado.
+- **Paquete de reglas** (`entregas/firebase-gold/reglas-firebase-con-gold.json`, versión del 16 de diciembre): las reglas de producción esperadas más todos los nodos de Gold (`goldInvoiceSettings`, `goldInvoices`, `goldInvoiceTokens`, `goldEarnRegistry`, `goldConnectorState`, `goldDisplays`, `goldInvoiceLimits`, `goldPendingInvoices`, `goldExpiryJob`) y, en `storeRewardAccounts`, el índice `goldExpiryCheckAt` y la validación de `goldLastManualEarnAt`. Solo agrega líneas; no quita ninguna.
+- **Pruebas:** todas las suites del repositorio pasan en la rama unida, menos `test:box-images`, que ya falla en `main` (su simulación de `src/firebase.js` no exporta `auth`, que usa `staffSecurity.js` desde el cambio de seguridad). Las suites de Gold también pasan con el paquete de reglas. Las 38 pantallas de la tienda y de las apps internas (escritorio y teléfono, sin sesión) son iguales a `main` 67a1381, con 0 píxeles de diferencia, y los estilos que se agregan a la tienda son solo `.gold-inv-*`.
 
 ### Pendiente
 
