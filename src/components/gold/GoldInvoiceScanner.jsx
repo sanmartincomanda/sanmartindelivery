@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { RetailBackActions } from '../storefront/RetailHomeNavigation';
 import { GOLD_CLAIM_ORIGIN, parseGoldClaimUrl } from '../../services/goldClaimLink';
 import { GoldIcon } from './GoldIcons';
@@ -9,14 +10,44 @@ import './goldInvoice.css';
 // button that opens this screen, and stops when it closes. Where the browser
 // has no detector (for example Safari) or no camera permission, the screen
 // explains how to scan with the phone's normal camera: the QR is a link.
-// The native apps get their own scanner in a later release.
+// The Android and iPhone apps do not open the camera (owner's decision, 17
+// December 2026): until an app version with its own scanner, they show how to
+// scan with the phone's camera. The QR link opens the invoice in the web store.
 
 const SCAN_INTERVAL_MS = 250;
+
+const isNativeApp = () => {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+};
 
 const hasDetector = () =>
   typeof window !== 'undefined' &&
   'BarcodeDetector' in window &&
   Boolean(navigator.mediaDevices?.getUserMedia);
+
+const startMode = () => {
+  if (isNativeApp()) return 'native';
+  return hasDetector() ? 'starting' : 'unsupported';
+};
+
+const STATUS_COPY = {
+  denied: {
+    title: 'No tenemos permiso para usar la cámara',
+    body: 'Podés activarlo en los ajustes del navegador, o usar la cámara normal de tu teléfono.',
+  },
+  native: {
+    title: 'Abrí la cámara de tu teléfono y apuntá al QR de la pantalla de caja',
+    body: 'Desde la app todavía no se puede escanear. La factura se abre en la tienda web: iniciá sesión ahí con la misma cuenta de la app.',
+  },
+  unsupported: {
+    title: 'Abrí la cámara de tu teléfono y apuntá al QR de la pantalla de caja',
+    body: 'Este navegador no puede leer el QR desde la tienda, pero la cámara de tu teléfono sí.',
+  },
+};
 
 function PhoneCameraSteps() {
   return (
@@ -35,11 +66,11 @@ function PhoneCameraSteps() {
 
 export default function GoldInvoiceScanner({ onToken, onClose }) {
   const videoRef = useRef(null);
-  const [mode, setMode] = useState(() => (hasDetector() ? 'starting' : 'unsupported'));
+  const [mode, setMode] = useState(startMode);
   const [hint, setHint] = useState('');
 
   useEffect(() => {
-    if (!hasDetector()) return undefined;
+    if (startMode() !== 'starting') return undefined;
     let stream = null;
     let timer = 0;
     let stopped = false;
@@ -131,16 +162,8 @@ export default function GoldInvoiceScanner({ onToken, onClose }) {
                 <span className="gold-inv-status__icon">
                   <GoldIcon name="camera" size={28} />
                 </span>
-                <h1>
-                  {mode === 'denied'
-                    ? 'No tenemos permiso para usar la cámara'
-                    : 'Abrí la cámara de tu teléfono y apuntá al QR de la pantalla de caja'}
-                </h1>
-                <p>
-                  {mode === 'denied'
-                    ? 'Podés activarlo en los ajustes del navegador, o usar la cámara normal de tu teléfono.'
-                    : 'Este navegador no puede leer el QR desde la tienda, pero la cámara de tu teléfono sí.'}
-                </p>
+                <h1>{(STATUS_COPY[mode] || STATUS_COPY.unsupported).title}</h1>
+                <p>{(STATUS_COPY[mode] || STATUS_COPY.unsupported).body}</p>
               </div>
               <PhoneCameraSteps />
             </>

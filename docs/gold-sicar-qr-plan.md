@@ -751,6 +751,12 @@ Respuestas a las 16 decisiones de la sección 13. Todas las propuestas y confirm
 | 17 | **El conector escribe en Firebase con la cuenta que ya usa el integrador de SICAR**, limitada a su sucursal (aprobado el 4 de diciembre de 2026). | Rol `service` con `branchId`: solo crea y actualiza las facturas, el estado del conector y la pantalla de su sucursal. No acredita puntos: eso lo hace solo la función `gold-invoice` con el SDK de administrador. Las reglas exactas se escriben con el conector, porque dependen del diagnóstico. Se descartan la llave de administrador en cada PC y una llave nueva por sucursal. |
 | 18 | **Solo un administrador prende o apaga el programa** desde Delivery Manager (aprobado el 4 de diciembre de 2026). | Regla de escritura de administrador en `goldInvoiceSettings`, con cada campo validado. Las reglas de Gold se publican solas, sobre las reglas actuales de producción y sin los cambios de seguridad pendientes, que van con la nueva versión. |
 
+**Aprobado el 17 de diciembre de 2026:**
+
+- **Permiso de cámara** (`Permissions-Policy: camera=(self)`): la tienda puede pedir la cámara, solo en su propio dominio y solo al tocar "Escanear factura".
+- **"Cerrar sesión" en la pantalla de caja** solo en las pantallas de error y de espera, nunca mientras muestra un QR.
+- **Apps de Android y iPhone** (decisión 14): hasta la versión con su propio escáner, "Escanear factura" no abre la cámara y explica cómo escanear con la cámara del teléfono. La factura se abre en la tienda web, con la misma cuenta.
+
 ### Escritura del cliente en SICAR (decisiones 3, 4 y 11)
 
 - **Qué cambia:** solo el cliente de la venta, y el nombre si SICAR lo guarda en la venta. Nunca totales, artículos, estado ni fechas.
