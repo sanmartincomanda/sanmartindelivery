@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   adjustStoreRewardPoints,
   buildCustomerRewardSummary,
+  clearStoreRewardPendingReservation,
+  listPendingRewardHolds,
+  releaseStoreRewardReservation,
+  settleStoreRewardReservation,
+  STORE_REWARD_ORPHAN_HOLD_MIN_AGE_MS,
   calculateStoreRewardRequiredSpend,
   calculateStoreRewardWeightPercent,
   DEFAULT_STORE_REWARD_SETTINGS,
@@ -152,6 +157,8 @@ export default function StoreRewardsAdminSection({
     note: '',
   });
   const [adjustingPoints, setAdjustingPoints] = useState(false);
+  const [resolvingHoldId, setResolvingHoldId] = useState('');
+  const [holdMessage, setHoldMessage] = useState('');
 
   const catalogOptions = useMemo(
     () =>
@@ -532,6 +539,76 @@ export default function StoreRewardsAdminSection({
       setMessage(error?.message || 'No se pudo guardar la configuracion.');
     } finally {
       setSettingsSaving(false);
+    }
+  };
+
+  const pendingHolds = useMemo(
+    () => (selectedCustomerRow ? listPendingRewardHolds(selectedCustomerRow.account, { now: Date.now() }) : []),
+    [selectedCustomerRow]
+  );
+
+  useEffect(() => {
+    setHoldMessage('');
+  }, [selectedCustomerKey]);
+
+  // "Canje pendiente": only holds without an order (the store reserved the
+  // points but the order was never created). Holds linked to an order are
+  // settled or released by the integrator when the order is delivered or
+  // cancelled.
+  const resolvePendingHold = async (row, action) => {
+    if (!selectedCustomerRow || resolvingHoldId) {
+      return;
+    }
+    const customerName = selectedCustomerRow.storeUser?.nombre || selectedCustomerRow.storeUser?.name || 'este cliente';
+    const question = {
+      settle: `¿Marcar como entregado "${row.rewardName}" de ${customerName}?\n\nLos ${row.points} pts quedan descontados y el canje deja de estar pendiente. Usalo solo si el premio ya se entregó.`,
+      release: `¿Devolver ${row.points} pts a ${customerName} y cancelar el canje "${row.rewardName}"?\n\nUsalo solo si el premio no se entregó.`,
+      clear: `¿Quitar el bloqueo de canje de ${customerName}? Sus puntos no cambian.`,
+    }[action];
+    if (!question || !window.confirm(question)) {
+      return;
+    }
+
+    const reasonMessages = {
+      hold_missing: 'Este canje ya no está pendiente.',
+      not_pending: 'Este canje ya no está pendiente.',
+      already_settled: 'Este canje ya estaba marcado como entregado.',
+      already_released: 'Los puntos de este canje ya se habían devuelto.',
+      order_mismatch: 'Este canje pertenece a un pedido: se resuelve al entregar o cancelar ese pedido.',
+      hold_exists: 'Este canje tiene puntos apartados: marcalo como entregado o devolvé los puntos.',
+      not_committed: 'No se pudo guardar. Probá de nuevo.',
+    };
+
+    setResolvingHoldId(row.reservationId);
+    setHoldMessage('');
+    try {
+      const common = { userKey: selectedCustomerRow.userKey, reservationId: row.reservationId };
+      if (action === 'settle') {
+        const result = await settleStoreRewardReservation({
+          ...common,
+          orderKey: '',
+          note: 'Premio entregado sin pedido de la tienda. Resuelto desde Delivery Manager.',
+        });
+        if (!result.settled) throw new Error(reasonMessages[result.reason] || 'No se pudo marcar como entregado.');
+        setHoldMessage(`Listo: "${row.rewardName}" quedó como entregado. Los ${row.points} pts siguen descontados.`);
+      } else if (action === 'release') {
+        const result = await releaseStoreRewardReservation({
+          ...common,
+          orderKey: '',
+          note: 'Canje sin pedido. Puntos devueltos desde Delivery Manager.',
+        });
+        if (!result.restored) throw new Error(reasonMessages[result.reason] || 'No se pudieron devolver los puntos.');
+        setHoldMessage(`Listo: se devolvieron ${row.points} pts. Saldo: ${result.balanceAfter} pts.`);
+      } else {
+        const result = await clearStoreRewardPendingReservation(common);
+        if (!result.cleared) throw new Error(reasonMessages[result.reason] || 'No se pudo quitar el bloqueo.');
+        setHoldMessage('Listo: el cliente ya puede canjear otro premio.');
+      }
+    } catch (error) {
+      console.error('No se pudo resolver el canje pendiente:', error);
+      setHoldMessage(error?.message || 'No se pudo resolver el canje pendiente.');
+    } finally {
+      setResolvingHoldId('');
     }
   };
 
@@ -1126,6 +1203,101 @@ export default function StoreRewardsAdminSection({
               }}
             >
               <div style={{ display: 'grid', gap: 12 }}>
+                {(pendingHolds.length > 0 || holdMessage) && (
+                  <section
+                    aria-labelledby="reward-pending-holds-title"
+                    style={{
+                      padding: 16,
+                      borderRadius: 18,
+                      background: '#fff7ed',
+                      border: '1px solid #fdba74',
+                    }}
+                  >
+                    <strong id="reward-pending-holds-title" style={{ display: 'block', fontSize: 18, color: '#7c2d12' }}>
+                      {pendingHolds.length > 1 ? 'Canjes pendientes' : 'Canje pendiente'}
+                    </strong>
+                    {pendingHolds.length === 0 && (
+                      <div style={{ marginTop: 8, color: '#475569', fontWeight: 700 }}>Este cliente ya no tiene canjes pendientes.</div>
+                    )}
+                    <div style={{ display: 'grid', gap: 10, marginTop: pendingHolds.length ? 12 : 0 }}>
+                      {pendingHolds.map((row) => (
+                        <div
+                          key={row.reservationId}
+                          data-reservation={row.reservationId}
+                          style={{
+                            display: 'grid',
+                            gap: 8,
+                            padding: '12px 14px',
+                            borderRadius: 14,
+                            background: '#ffffff',
+                            border: '1px solid #fed7aa',
+                          }}
+                        >
+                          {row.state === 'blocked_without_hold' ? (
+                            <div style={{ color: '#0f172a', fontWeight: 800 }}>
+                              El cliente no puede canjear: quedó un canje bloqueado sin puntos apartados.
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                              <strong style={{ color: '#0f172a' }}>{row.rewardName}</strong>
+                              <span style={{ color: '#9a3412', fontWeight: 900 }}>{row.points} pts apartados</span>
+                            </div>
+                          )}
+                          {row.requestedAt > 0 && (
+                            <div style={{ color: '#64748b', fontWeight: 700 }}>Pedido en la tienda: {formatDateTime(row.requestedAt)}</div>
+                          )}
+                          <div style={{ color: '#475569', fontWeight: 700 }}>
+                            {row.state === 'linked_order' &&
+                              'Está en un pedido. Se resuelve solo cuando ese pedido se entrega o se cancela.'}
+                            {row.state === 'too_recent' &&
+                              `Se apartó hace menos de ${Math.round(STORE_REWARD_ORPHAN_HOLD_MIN_AGE_MS / 60000)} minutos: el pedido puede estar creándose. Si no aparece en Comanda, resolvelo después.`}
+                            {row.state === 'resolvable' &&
+                              'No se creó ningún pedido con este canje. Resolvelo según lo que pasó con el premio.'}
+                            {row.state === 'blocked_without_hold' && 'Quitar el bloqueo no cambia sus puntos.'}
+                          </div>
+                          {row.state === 'resolvable' && (
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="cfg-button"
+                                disabled={Boolean(resolvingHoldId)}
+                                onClick={() => resolvePendingHold(row, 'settle')}
+                              >
+                                {resolvingHoldId === row.reservationId ? 'Guardando...' : 'Marcar como entregado'}
+                              </button>
+                              <button
+                                type="button"
+                                className="cfg-button secondary"
+                                disabled={Boolean(resolvingHoldId)}
+                                onClick={() => resolvePendingHold(row, 'release')}
+                              >
+                                Devolver puntos
+                              </button>
+                            </div>
+                          )}
+                          {row.state === 'blocked_without_hold' && (
+                            <div>
+                              <button
+                                type="button"
+                                className="cfg-button secondary"
+                                disabled={Boolean(resolvingHoldId)}
+                                onClick={() => resolvePendingHold(row, 'clear')}
+                              >
+                                {resolvingHoldId === row.reservationId ? 'Guardando...' : 'Quitar bloqueo'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {holdMessage && (
+                      <div role="status" style={{ marginTop: 10, color: '#0f172a', fontWeight: 800 }}>
+                        {holdMessage}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 <section
                   style={{
                     padding: 16,

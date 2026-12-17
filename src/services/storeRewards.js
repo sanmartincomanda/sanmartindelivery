@@ -963,6 +963,68 @@ export async function settleStoreRewardReservation({
   };
 }
 
+// Pending redemptions ("canje pendiente") as Delivery Manager shows them. A
+// hold linked to an order is resolved by the integrator when that order is
+// delivered or cancelled. A hold without an order (the store reserved the
+// points but the order was never created) is resolved only by an
+// administrator, and only after a few minutes, in case the order is still
+// being created.
+export const STORE_REWARD_ORPHAN_HOLD_MIN_AGE_MS = 15 * 60 * 1000;
+
+export const listPendingRewardHolds = (
+  accountValue = {},
+  { now = Date.now(), minAgeMs = STORE_REWARD_ORPHAN_HOLD_MIN_AGE_MS } = {}
+) => {
+  const account = normalizeStoreRewardAccount(accountValue);
+  const rows = Object.entries(account.holds || {}).map(([reservationId, hold]) => {
+    const requestedAt = normalizeRewardTimestamp(hold?.requestedAt);
+    const orderKey = String(hold?.orderKey || '').trim();
+    let state = 'resolvable';
+    if (orderKey) state = 'linked_order';
+    else if (requestedAt > 0 && now - requestedAt < minAgeMs) state = 'too_recent';
+    return {
+      reservationId,
+      rewardName: String(hold?.rewardName || '').trim() || 'Premio',
+      points: roundPoints(hold?.points || 0),
+      requestedAt,
+      orderKey,
+      state,
+    };
+  });
+  const pendingId = account.pendingReservationId;
+  if (pendingId && !account.holds?.[pendingId]) {
+    rows.push({ reservationId: pendingId, rewardName: '', points: 0, requestedAt: 0, orderKey: '', state: 'blocked_without_hold' });
+  }
+  return rows.sort((left, right) => left.requestedAt - right.requestedAt);
+};
+
+// A pendingReservationId without its hold blocks new redemptions and holds no
+// points: clearing it changes no balance.
+export async function clearStoreRewardPendingReservation({
+  userKey,
+  reservationId,
+  databaseInstance = database,
+}) {
+  const cleanUserKey = String(userKey || '').trim();
+  const cleanReservationId = String(reservationId || '').trim();
+  if (!cleanUserKey || !cleanReservationId) return { cleared: false, reason: 'missing_input' };
+
+  let reason = 'not_pending';
+  const result = await runTransaction(ref(databaseInstance, `${STORE_REWARD_ACCOUNTS_PATH}/${cleanUserKey}`), (currentValue) => {
+    reason = 'not_pending';
+    const account = normalizeStoreRewardAccount(currentValue, cleanUserKey);
+    if (account.pendingReservationId !== cleanReservationId) return currentValue;
+    if (account.holds?.[cleanReservationId]) {
+      reason = 'hold_exists';
+      return currentValue;
+    }
+    reason = 'cleared';
+    return { ...currentValue, pendingReservationId: '', updatedAt: Date.now() };
+  });
+  if (!result.committed) return { cleared: false, reason: 'not_committed' };
+  return { cleared: reason === 'cleared', reason };
+}
+
 export async function applyStoreRewardEarnedPoints({
   userKey,
   orderKey,

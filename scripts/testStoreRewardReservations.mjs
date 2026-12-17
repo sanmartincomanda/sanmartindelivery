@@ -5,7 +5,8 @@ import { connectDatabaseEmulator, getDatabase, get, goOffline, goOnline, ref, se
 import {
   reserveStoreRewardPoints, releaseStoreRewardReservation, settleStoreRewardReservation,
   linkRewardReservationToOrder, getStoreRewardTransactionKey,
-  reverseStoreRewardEarnedPoints,
+  reverseStoreRewardEarnedPoints, listPendingRewardHolds, clearStoreRewardPendingReservation,
+  STORE_REWARD_ORPHAN_HOLD_MIN_AGE_MS,
 } from '../src/services/storeRewards.js';
 import { createStoreRewardsSyncManager } from './storeRewardsSync.mjs';
 import { auditStoreRewardReservations } from './storeRewardReservationAudit.mjs';
@@ -301,6 +302,82 @@ try {
     assert.equal(second.reviewCount, first.reviewCount);
     assert.equal(second.released, 0);
     await admin('PUT', '.settings/rules', rules);
+  });
+  // Delivery Manager › Miembro Gold › cliente › "Canje pendiente": the order
+  // was never created, so only an administrator resolves the hold.
+  await test('pending list: orphan holds resolvable after 15 minutes, order holds left to the integrator', async () => {
+    const account = {
+      pointsBalance: 80, pendingReservationId: 'rr_orphan',
+      holds: {
+        rr_orphan: { rewardName: reward.name, points: 1500, requestedAt },
+        rr_recent: { rewardName: 'Chorizo', points: 400, requestedAt: requestedAt + 50 * 60000 },
+        rr_order: { rewardName: 'Costilla', points: 600, requestedAt: requestedAt - 60000, orderKey: '-Norder' },
+      },
+    };
+    const rows = listPendingRewardHolds(account, { now: requestedAt + 60 * 60000 });
+    assert.deepEqual(rows.map((row) => [row.reservationId, row.state, row.points]), [
+      ['rr_order', 'linked_order', 600], ['rr_orphan', 'resolvable', 1500], ['rr_recent', 'too_recent', 400],
+    ]);
+    assert.equal(STORE_REWARD_ORPHAN_HOLD_MIN_AGE_MS, 15 * 60000);
+    const blocked = listPendingRewardHolds({ pointsBalance: 10, pendingReservationId: 'rr_gone', holds: {} });
+    assert.deepEqual(blocked.map((row) => [row.reservationId, row.state, row.points]), [['rr_gone', 'blocked_without_hold', 0]]);
+    assert.deepEqual(listPendingRewardHolds({ pointsBalance: 10 }), []);
+  });
+  await test('admin marks an orphan redemption as delivered: points stay deducted, nothing pending', async () => {
+    await seed('dm-delivered', 'rr_dm_delivered');
+    // The owner had added the points back by hand before this tool existed.
+    await update(ref(database, 'storeRewardAccounts/dm-delivered'), { pointsBalance: 1580 });
+    const result = await settleStoreRewardReservation({
+      ...options('dm-delivered', 'rr_dm_delivered'),
+      note: 'Premio entregado sin pedido de la tienda. Resuelto desde Delivery Manager.',
+    });
+    assert.equal(result.settled, true);
+    const account = await value('storeRewardAccounts/dm-delivered');
+    assert.equal(account.pointsBalance, 1580, 'settling never changes the balance');
+    assert.equal(account.pendingReservationId, '');
+    assert.equal(account.holds, undefined);
+    assert.equal(account.lifetimePointsRedeemed, 1500);
+    assert.equal((await value(`storeRewardTransactions/dm-delivered/${getStoreRewardTransactionKey('rr_dm_delivered')}`)).status, 'settled');
+    assert.deepEqual(listPendingRewardHolds(account), []);
+    const again = await settleStoreRewardReservation(options('dm-delivered', 'rr_dm_delivered'));
+    assert.equal(again.settled, false);
+    assert.equal(again.reason, 'already_settled');
+    const refund = await releaseStoreRewardReservation(options('dm-delivered', 'rr_dm_delivered'));
+    assert.equal(refund.restored, false, 'a delivered redemption can no longer be refunded');
+    assert.equal(await balance('dm-delivered'), 1580);
+    // The owner's fix: take back the points added by hand.
+    assert.equal(1580 - 1500, 80);
+  });
+  await test('admin returns the points of an orphan redemption once', async () => {
+    await seed('dm-returned', 'rr_dm_returned');
+    const first = await releaseStoreRewardReservation({ ...options('dm-returned', 'rr_dm_returned'), note: 'Canje sin pedido. Puntos devueltos desde Delivery Manager.' });
+    const second = await releaseStoreRewardReservation(options('dm-returned', 'rr_dm_returned'));
+    assert.equal(first.restored, true);
+    assert.equal(second.restored, false);
+    assert.equal(await balance('dm-returned'), 1580);
+    assert.equal((await value('storeRewardAccounts/dm-returned')).pendingReservationId, '');
+  });
+  await test('admin cannot resolve a hold that belongs to an order', async () => {
+    await seed('dm-order', 'rr_dm_order', { orderKey: '-Ndmorder' });
+    assert.equal((await settleStoreRewardReservation(options('dm-order', 'rr_dm_order'))).reason, 'order_mismatch');
+    assert.equal((await releaseStoreRewardReservation(options('dm-order', 'rr_dm_order'))).reason, 'order_mismatch');
+    assert.equal(await balance('dm-order'), 80);
+    assert.ok((await value('storeRewardAccounts/dm-order')).holds.rr_dm_order);
+  });
+  await test('a blocker without points is cleared without touching the balance', async () => {
+    await set(ref(database, 'storeRewardAccounts/dm-blocked'), {
+      customerId: 'dm-blocked', pointsBalance: 320, lifetimePointsEarned: 320, lifetimePointsRedeemed: 0,
+      pendingReservationId: 'rr_dm_gone', goldNote: 'kept',
+    });
+    const held = await clearStoreRewardPendingReservation({ userKey: 'dm-order', reservationId: 'rr_dm_order', databaseInstance: database });
+    assert.equal(held.cleared, false);
+    const result = await clearStoreRewardPendingReservation({ userKey: 'dm-blocked', reservationId: 'rr_dm_gone', databaseInstance: database });
+    assert.equal(result.cleared, true);
+    const account = await value('storeRewardAccounts/dm-blocked');
+    assert.equal(account.pendingReservationId, '');
+    assert.equal(account.pointsBalance, 320);
+    assert.equal(account.goldNote, 'kept', 'fields the app does not know survive');
+    assert.equal((await clearStoreRewardPendingReservation({ userKey: 'dm-blocked', reservationId: 'rr_dm_gone', databaseInstance: database })).reason, 'not_pending');
   });
   console.log(`Gold reservation safety: ${checks} scenarios passed (emulator only).`);
 } finally {
