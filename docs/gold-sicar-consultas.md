@@ -20,23 +20,34 @@ devoluciones y cotizaciones. Sin eso no se puede diseñar el QR por factura sin 
 
 ## Pasos
 
-1. Copiá `sicarGoldDiagnostico.mjs` dentro de la carpeta `scripts` del integrador. Es la misma carpeta donde está `sicarBridgeServer.mjs`.
-2. Abrí PowerShell en la carpeta del integrador, la que tiene `sicar.local.json`. En el Explorador, escribí `powershell` en la barra de dirección y presioná Enter.
-3. Si querés, mirá antes qué consultas fijas va a correr. Esto no se conecta a nada:
+1. Buscá la carpeta del integrador. Abrí PowerShell (menú Inicio, escribí `powershell`) y pegá:
+
+   ```
+   (Get-ScheduledTask -TaskName 'SanMartin SICAR Integrator').Actions.WorkingDirectory
+   ```
+
+   Muestra la carpeta, por ejemplo `C:\sanmartindelivery`. Adentro están `sicar.local.json` y la carpeta `scripts`. Si dice que no encuentra la tarea, esa no es la PC del integrador.
+2. Copiá `sicarGoldDiagnostico.mjs` dentro de la carpeta `scripts` de esa carpeta. Es la misma carpeta donde está `sicarBridgeServer.mjs`.
+3. En PowerShell, entrá a la carpeta del integrador (cambiá la ruta por la que salió en el paso 1):
+
+   ```
+   cd C:\sanmartindelivery
+   ```
+4. Si querés, mirá antes qué consultas fijas va a correr. Esto no se conecta a nada:
 
    ```
    node scripts\sicarGoldDiagnostico.mjs --mostrar
    ```
 
-4. Correlo:
+5. Correlo:
 
    ```
    node scripts\sicarGoldDiagnostico.mjs
    ```
 
-5. Al terminar, el programa dice dónde quedó el informe: `Documentos\diagnostico-sicar-gold\diagnostico-<sucursal>-<fecha>.md`, junto con un `.json` del mismo nombre.
-6. Abrí el `.md` con el Bloc de notas y revisalo. Si algo parece un dato de un cliente (nombre, teléfono, dirección), borrá esa línea y avisá.
-7. Enviá los dos archivos (`.md` y `.json`) por un canal privado. No los mandes a grupos.
+6. Al terminar, el programa dice dónde quedó el informe: `Documentos\diagnostico-sicar-gold\diagnostico-<sucursal>-<fecha>.md`, junto con un `.json` del mismo nombre.
+7. Abrí el `.md` con el Bloc de notas y revisalo. Si algo parece un dato de un cliente (nombre, teléfono, dirección), borrá esa línea y avisá.
+8. Enviá los dos archivos (`.md` y `.json`) por un canal privado. No los mandes a grupos.
 
 Repetí los pasos en cada sucursal.
 
