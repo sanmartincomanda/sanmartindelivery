@@ -35,7 +35,7 @@ const reward = {
   id: 'nivel_4_t_bone', name: '1 T-Bone 18 oz gratis', pointsRequired: 1500, minPurchaseAmount: 0,
   active: true, available: true, rewardType: 'single_product', items: [{ productCode: '00052', quantity: 1 }],
 };
-const customers = ['cust-a', 'cust-b', 'cust-parity', 'cust-order', 'cust-linked', 'cust-old', 'cust-twice', 'cust-gone', 'cust-chain', 'cust-chain-order'];
+const customers = ['cust-a', 'cust-b', 'cust-parity', 'cust-order', 'cust-linked', 'cust-old', 'cust-twice', 'cust-gone', 'cust-chain', 'cust-chain-order', 'cust-neg', 'cust-neg-twin'];
 const races = Array.from({ length: 4 }, (_, index) => `cust-race-${index}`);
 const account = (uid) => ({
   customerId: uid, pointsBalance: 1580, lifetimePointsEarned: 1580, lifetimePointsRedeemed: 0,
@@ -239,6 +239,32 @@ try {
     assert.match(getFailedOrderRewardMessage(offline), /quedaron apartados/);
     assert.equal(await releaseRewardAfterFailedOrder({ reservationId: 'rr_any', user: null, fetchImpl: fetchThroughHandler }), 'kept');
     assert.equal(getFailedOrderRewardMessage(''), '', 'no reward, no extra text');
+  });
+
+  await test('a balance that went negative after the reservation is credited from where it is', async () => {
+    const reserved = await reserve('cust-neg');
+    const twin = await reserve('cust-neg-twin');
+    // An annulled Gold invoice took points away while the prize was held.
+    await adminDb.ref('storeRewardAccounts/cust-neg/pointsBalance').set(-100);
+    await adminDb.ref('storeRewardAccounts/cust-neg-twin/pointsBalance').set(-100);
+    const result = await call('cust-neg', { reservationId: reserved.reservationId });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.balanceAfter, 1400);
+    assert.equal(await val('storeRewardAccounts/cust-neg/pointsBalance'), 1400);
+    const viaApp = await releaseStoreRewardReservation({
+      userKey: 'cust-neg-twin', reservationId: twin.reservationId, note: 'x', databaseInstance: integratorDb,
+    });
+    assert.equal(viaApp.restored, true);
+    assert.equal(await val('storeRewardAccounts/cust-neg-twin/pointsBalance'), 1400);
+    const strip = ({ releasedAt, createdAt, note, customerId, ...rest }) => rest;
+    assert.deepEqual(
+      strip((await val('storeRewardAccounts/cust-neg')).releasedReservationIds[reserved.reservationId]),
+      strip((await val('storeRewardAccounts/cust-neg-twin')).releasedReservationIds[twin.reservationId])
+    );
+    assert.deepEqual(
+      strip(await val(`storeRewardTransactions/cust-neg/${txKey(`reverse_${reserved.reservationId}`)}`)),
+      strip(await val(`storeRewardTransactions/cust-neg-twin/${txKey(`reverse_${twin.reservationId}`)}`))
+    );
   });
 
   console.log(`Store reward release (emulator, ${rulesFile}): ${checks} scenarios passed.`);

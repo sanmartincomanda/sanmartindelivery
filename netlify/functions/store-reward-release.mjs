@@ -32,6 +32,8 @@ const LOCKABLE_STATUSES = new Set(['requested', 'reserved']);
 const RESERVATION_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
 const roundPoints = (value) => Math.max(0, Math.trunc(Number(value || 0)));
+// Balances can be negative after an annulment or a return (Miembro Gold, decision 6).
+const roundSignedPoints = (value) => Math.trunc(Number(value || 0)) || 0;
 const transactionKey = (value = '') => String(value || '').trim().replace(/[.#$/[\]]/g, '_');
 
 const corsHeaders = (event = {}) => {
@@ -65,8 +67,8 @@ const ledgerRecord = ({ customerId, rewardId, rewardName, points, balanceBefore,
   status: 'applied',
   points: roundPoints(points),
   signedPoints: Number(points || 0),
-  balanceBefore: roundPoints(balanceBefore),
-  balanceAfter: roundPoints(balanceAfter),
+  balanceBefore: roundSignedPoints(balanceBefore),
+  balanceAfter: roundSignedPoints(balanceAfter),
   note,
   rewardSnapshot: null,
   createdAt,
@@ -165,7 +167,7 @@ export const releaseRewardAfterFailedOrder = async (database, uid, payload = {},
         return undefined;
       }
       const { [reservationId]: _released, ...holds } = current.holds || {};
-      const balanceBefore = roundPoints(current.pointsBalance);
+      const balanceBefore = roundSignedPoints(current.pointsBalance);
       const points = roundPoints(currentHold.points);
       receipt = {
         points,
