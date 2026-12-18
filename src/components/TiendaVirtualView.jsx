@@ -214,6 +214,7 @@ import {
   subscribeStoreRewardTransactions,
   subscribeStoreRewards,
 } from '../services/storeRewards';
+import { getFailedOrderRewardMessage, releaseRewardAfterFailedOrder } from '../services/storeRewardRelease.js';
 import {
   checkFirstOrderRewardEligibility,
   confirmFirstOrderReward,
@@ -4830,15 +4831,19 @@ export default function TiendaVirtualView({
           (releaseError) => console.warn('No se pudo liberar inmediatamente la regalia reservada:', releaseError)
         );
       }
+      // The rules do not let the store return points: the server does it,
+      // and only when no order uses the redemption.
+      const rewardOutcome = reservedReward?.reservationId && !createdOrderKey
+        ? await releaseRewardAfterFailedOrder({ reservationId: reservedReward.reservationId })
+        : '';
+      const rewardNote = getFailedOrderRewardMessage(rewardOutcome);
+      const withRewardNote = (message) => [message, rewardNote].filter(Boolean).join('\n\n');
       if (error.code === 'ORDER_LIMIT_REACHED') {
-        alert('Hoy ya no quedan numeros disponibles.');
+        alert(withRewardNote('Hoy ya no quedan numeros disponibles.'));
       } else if (error.code === 'INSUFFICIENT_POINTS' || error.code === 'MIN_PURCHASE_REQUIRED') {
-        alert(error.message || 'No se pudo reservar el premio seleccionado.');
+        alert(withRewardNote(error.message || 'No se pudo reservar el premio seleccionado.'));
       } else {
-        alert(
-          error?.message ||
-            'No se pudo enviar el pedido. Si el premio ya habia quedado reservado, el integrador lo liberara automaticamente.'
-        );
+        alert(withRewardNote(error?.message || 'No se pudo enviar el pedido.'));
       }
     } finally {
       setSubmitting(false);
