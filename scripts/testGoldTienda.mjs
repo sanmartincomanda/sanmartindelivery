@@ -101,6 +101,7 @@ const expired = addInvoice('expired', { generatedAt: now - 30 * 60 * 60 * 1000 }
 const online = addInvoice('online', { status: 'linked_online' });
 const otherCustomer = addInvoice('other customer', { sicarCustomer: { code: OTHER_CODE, isGeneric: false } });
 const scanned = addInvoice('scanned', { eligibleAmount: 260 });
+const appScanned = addInvoice('app scanned', { eligibleAmount: 340 });
 
 async function seed({ enabled }) {
   await db.ref().set({
@@ -152,9 +153,9 @@ const problems = [];
 const results = [];
 let goldCalls = [];
 
-async function openContext(browser, label, { initScript } = {}) {
+async function openContext(browser, label, { initScript, initArg } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'America/Managua', locale: 'es-NI' });
-  if (initScript) await context.addInitScript(initScript);
+  if (initScript) await context.addInitScript(initScript, initArg);
   await context.route('**/*', async (route) => {
     const request = route.request();
     const url = request.url();
@@ -452,6 +453,139 @@ try {
         await screen.getByRole('button', { name: 'Sumar 26 puntos' }).click();
         await expectText(screen, 'Puntos acreditados');
         assert.equal(await value(`storeRewardAccounts/${ANA.uid}/pointsBalance`), START_BALANCE + 26, 'scanned invoice credited');
+      }, page);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // The Android app, simulated in the browser: a stub of Capacitor's native
+  // bridge. With the scanner plugin in the binary, the app's own scanner opens;
+  // the stub holds each scan until the test answers it as the plugin would.
+  // ---------------------------------------------------------------------
+  const nativeApp = ({ withScanner }) => {
+    window.__cameraRequests = 0;
+    window.__scanCalls = [];
+    window.__pendingScan = null;
+    window.androidBridge = { postMessage() {} };
+    window.Capacitor = {
+      PluginHeaders: withScanner
+        ? [{ name: 'CapacitorBarcodeScanner', methods: [{ name: 'scanBarcode', rtype: 'promise' }] }]
+        : [],
+      nativePromise: (pluginName, methodName, options) => new Promise((resolve, reject) => {
+        window.__scanCalls.push({ pluginName, methodName, options });
+        window.__pendingScan = { resolve, reject };
+      }),
+    };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => { window.__cameraRequests += 1; throw new Error('no web camera in the app'); } },
+    });
+  };
+  const scanCalls = (page) => page.evaluate(() => window.__scanCalls.length);
+  const waitForScan = (page, count) => page.waitForFunction((expected) => window.__scanCalls.length === expected, count, { timeout: 15000 });
+  const answerScan = (page, answer) => page.evaluate((reply) => {
+    const pending = window.__pendingScan;
+    window.__pendingScan = null;
+    if (reply.error) pending.reject(Object.assign(new Error(reply.error.message), { code: reply.error.code }));
+    else pending.resolve(reply.result);
+  }, answer);
+  const appScreen = (page) => page.locator('.gold-inv-screen');
+  // With GOLD_TIENDA_SHOTS, also the app's own states inside a step.
+  const appShot = async (page, name) => {
+    if (!SHOTS) return;
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(SHOTS, `app-${name}.png`) }).catch(() => {});
+  };
+  const openAppScanner = async (page) => {
+    await goldTab(page).click();
+    await goldScreen(page).getByText('Escanear factura').click();
+  };
+
+  await seed({ enabled: true });
+  {
+    const { context, page } = await openContext(browser, 'app', { initScript: nativeApp, initArg: { withScanner: true } });
+    try {
+      await step('app: its scanner opens right away; cancel leaves a button, another QR is ignored, ours opens the invoice', async () => {
+        await page.goto(`${BASE}/granada`);
+        await closeWelcomeCoupon(page);
+        await signIn(page, { fromGoldTab: true });
+        await closeWelcomeCoupon(page);
+        await openAppScanner(page);
+        await waitForScan(page, 1);
+        const call = await page.evaluate(() => window.__scanCalls[0]);
+        assert.equal(call.pluginName, 'CapacitorBarcodeScanner');
+        assert.equal(call.methodName, 'scanBarcode');
+        assert.equal(call.options.hint, 0, 'QR only');
+        assert.equal(call.options.cameraDirection, 1, 'back camera');
+        assert.equal(call.options.scanButton, false);
+        assert.equal(call.options.scanInstructions, 'Apuntá al QR de la pantalla de caja');
+        for (const key of ['scanText', 'scanOrientation']) assert.ok(key in call.options, `iOS needs ${key}`);
+        await expectText(appScreen(page), 'Abriendo la cámara…');
+        await appShot(page, 'abriendo');
+
+        await answerScan(page, { error: { code: 'OS-PLUG-BARC-0006', message: 'cancelled' } });
+        const again = appScreen(page).getByRole('button', { name: 'Escanear el QR de la caja' });
+        await again.waitFor({ timeout: 15000 });
+        assert.equal(await appScreen(page).getByText('No pudimos abrir el escáner').count(), 0, 'a cancel is not an error');
+        assert.equal(await appScreen(page).getByText('Ese QR no es').count(), 0, 'no hint after a cancel');
+
+        await again.click();
+        await waitForScan(page, 2);
+        await answerScan(page, { result: { ScanResult: 'https://example.com/promo', format: 0 } });
+        await expectText(appScreen(page), 'Ese QR no es de una factura de San Martín.');
+        await appShot(page, 'otro-qr');
+
+        await again.click();
+        await waitForScan(page, 3);
+        await answerScan(page, { result: { ScanResult: `https://tienda.sanmartinsr.com/gold/factura#t=${appScanned.token}`, format: 0 } });
+        const screen = claimScreen(page);
+        await expectText(screen, '34 puntos');
+        await screen.getByRole('button', { name: 'Sumar 34 puntos' }).click();
+        await expectText(screen, 'Puntos acreditados');
+        assert.equal(await value(`storeRewardAccounts/${ANA.uid}/pointsBalance`), START_BALANCE + 34, 'invoice scanned in the app credited');
+        assert.equal(await page.evaluate(() => window.__cameraRequests), 0, 'the web camera is never used in the app');
+      }, page);
+
+      await step('app: camera not allowed; settings message, phone-camera steps and a retry', async () => {
+        await page.goto(`${BASE}/granada`);
+        await closeWelcomeCoupon(page);
+        const before = await scanCalls(page);
+        await openAppScanner(page);
+        await waitForScan(page, before + 1);
+        await answerScan(page, { error: { code: 'OS-PLUG-BARC-0007', message: 'camera denied' } });
+        await expectText(appScreen(page), 'No tenemos permiso para usar la cámara');
+        await expectText(appScreen(page), 'Permití la cámara para esta app en los ajustes del teléfono.');
+        await expectText(appScreen(page), 'Abrí la cámara de tu teléfono');
+        await appShot(page, 'sin-permiso');
+        await appScreen(page).getByRole('button', { name: 'Probar de nuevo' }).click();
+        await waitForScan(page, before + 2);
+        await answerScan(page, { error: { code: 'OS-PLUG-BARC-0004', message: 'scan failed' } });
+        await expectText(appScreen(page), 'No pudimos abrir el escáner');
+        await appShot(page, 'no-abrio');
+        await appScreen(page).getByRole('button', { name: 'Volver a Miembro Gold' }).click();
+        await appScreen(page).waitFor({ state: 'detached', timeout: 15000 });
+      }, page);
+    } finally {
+      await context.close();
+    }
+  }
+
+  {
+    const { context, page } = await openContext(browser, 'old app', { initScript: nativeApp, initArg: { withScanner: false } });
+    try {
+      await step('app without the scanner plugin: phone camera instructions, nothing opens', async () => {
+        await page.goto(`${BASE}/granada`);
+        await closeWelcomeCoupon(page);
+        await signIn(page, { fromGoldTab: true });
+        await closeWelcomeCoupon(page);
+        await openAppScanner(page);
+        await expectText(appScreen(page), 'Esta versión de la app no puede escanear.');
+        await page.waitForTimeout(800);
+        assert.equal(await scanCalls(page), 0, 'no scanner call');
+        assert.equal(await page.evaluate(() => window.__cameraRequests), 0, 'no camera request');
+        assert.equal(await appScreen(page).getByRole('button', { name: 'Escanear el QR de la caja' }).count(), 0);
       }, page);
     } finally {
       await context.close();

@@ -17,12 +17,18 @@ assert.doesNotMatch(profileCss,/csm-account-photo|csm-account-camera|account-she
 await assert.rejects(access('src/services/storeProfilePhoto.js'),{code:'ENOENT'});
 const iosPlist = await readFile('ios/App/App/Info.plist','utf8');
 const androidManifest = await readFile('android/app/src/main/AndroidManifest.xml','utf8');
-assert.doesNotMatch(iosPlist,/NS(?:Camera|PhotoLibrary(?:Add)?)UsageDescription/,'No camera or photo-library permission is introduced');
+assert.doesNotMatch(iosPlist,/NSPhotoLibrary(?:Add)?UsageDescription/,'No photo-library permission is introduced');
+// The camera is only for the Miembro Gold QR scanner (the native plugin adds
+// Android's CAMERA permission); the profile still never asks for it.
+assert.match(iosPlist,/<key>NSCameraUsageDescription<\/key>\s*<string>[^<]*QR[^<]*Miembro Gold[^<]*No tomamos ni guardamos fotos\.<\/string>/,'Camera text names the QR scanner only');
 assert.doesNotMatch(androidManifest,/android\.permission\.(?:CAMERA|READ_MEDIA_IMAGES|READ_MEDIA_VISUAL_USER_SELECTED|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)/);
+assert.match(androidManifest,/<uses-feature android:name="android\.hardware\.camera" android:required="false" \/>/,'Phones without a camera can still install the app');
 const privacy = await readFile('src/components/PrivacyPolicyView.jsx','utf8');
 assert.match(privacy,/<h2>Perfil sin fotografia<\/h2>/);
 assert.match(privacy,/no permite elegir ni subir fotos/);
 assert.match(privacy,/No solicita acceso a la camara ni a la galeria/);
+assert.match(privacy,/<h2>Camara para Miembro Gold<\/h2>/);
+assert.match(privacy,/No tomamos ni\s+guardamos fotos ni video, y no accedemos a tu galeria/);
 assert.match(privacy,/Fotos de versiones anteriores/);
 assert.match(privacy,/puede permanecer\s+asociada a tu cuenta/,'Do not claim that existing photos were deleted');
 assert.match(privacy,/mailto:\$\{STORE_SUPPORT_EMAIL\}/);
@@ -120,4 +126,4 @@ for (const native of [false,true]) {
 }
 await act(async()=>root.unmount());
 dom.window.close();
-console.log('PASS profile: legacy CSS regression, native/web styles, menu actions, disabled wallet, branch WhatsApp, person icon for new/legacy accounts, no gallery/photo rendering or persistence, unchanged native permissions. No real uploads or orders.');
+console.log('PASS profile: legacy CSS regression, native/web styles, menu actions, disabled wallet, branch WhatsApp, person icon for new/legacy accounts, no gallery/photo rendering or persistence, native permissions: camera only for the Miembro Gold QR, no gallery or storage. No real uploads or orders.');

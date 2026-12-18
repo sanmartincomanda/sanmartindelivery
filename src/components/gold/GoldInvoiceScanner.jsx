@@ -1,19 +1,27 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { RetailBackActions } from '../storefront/RetailHomeNavigation';
 import { GOLD_CLAIM_ORIGIN, parseGoldClaimUrl } from '../../services/goldClaimLink';
 import { GoldIcon } from './GoldIcons';
 import './goldInvoice.css';
 
-// "Escanear factura": reads the QR of the till display with the browser's own
-// BarcodeDetector. The camera is requested only after the customer taps the
-// button that opens this screen, and stops when it closes. Where the browser
-// has no detector (for example Safari) or no camera permission, the screen
-// explains how to scan with the phone's normal camera: the QR is a link.
-// The Android and iPhone apps do not open the camera (owner's decision, 17
-// December 2026): until an app version with its own scanner, they show how to
-// scan with the phone's camera. The QR link opens the invoice in the web store.
+// "Escanear factura": reads the QR of the till display.
+// - Web store: the browser's own BarcodeDetector. The camera is requested only
+//   after the customer taps the button that opens this screen, and stops when
+//   it closes. Where the browser has no detector (for example Safari) or no
+//   camera permission, the screen explains how to scan with the phone's normal
+//   camera: the QR is a link.
+// - Android and iPhone apps: the app's own scanner (goldAppScanner.js, loaded
+//   only there), opened right away, like the web camera. A cancel or another
+//   QR leaves a button to scan again. An app version without the scanner (an
+//   older binary) shows how to scan with the phone's camera instead; that QR
+//   link opens the invoice in the web store.
 
+// Must match goldAppScanner.js. Not imported from there, so that file stays
+// out of the store's main bundle.
+const APP_SCANNER_PLUGIN = 'CapacitorBarcodeScanner';
+const APP_SCAN_INSTRUCTIONS = 'Apuntá al QR de la pantalla de caja';
+const FOREIGN_QR_HINT = 'Ese QR no es de una factura de San Martín.';
 const SCAN_INTERVAL_MS = 250;
 
 const isNativeApp = () => {
@@ -29,8 +37,16 @@ const hasDetector = () =>
   'BarcodeDetector' in window &&
   Boolean(navigator.mediaDevices?.getUserMedia);
 
+const hasAppScanner = () => {
+  try {
+    return Capacitor.isPluginAvailable(APP_SCANNER_PLUGIN);
+  } catch {
+    return false;
+  }
+};
+
 const startMode = () => {
-  if (isNativeApp()) return 'native';
+  if (isNativeApp()) return hasAppScanner() ? 'app-scanning' : 'native';
   return hasDetector() ? 'starting' : 'unsupported';
 };
 
@@ -41,11 +57,19 @@ const STATUS_COPY = {
   },
   native: {
     title: 'Abrí la cámara de tu teléfono y apuntá al QR de la pantalla de caja',
-    body: 'Desde la app todavía no se puede escanear. La factura se abre en la tienda web: iniciá sesión ahí con la misma cuenta de la app.',
+    body: 'Esta versión de la app no puede escanear. La factura se abre en la tienda web: iniciá sesión ahí con la misma cuenta de la app.',
   },
   unsupported: {
     title: 'Abrí la cámara de tu teléfono y apuntá al QR de la pantalla de caja',
     body: 'Este navegador no puede leer el QR desde la tienda, pero la cámara de tu teléfono sí.',
+  },
+  'app-denied': {
+    title: 'No tenemos permiso para usar la cámara',
+    body: 'Permití la cámara para esta app en los ajustes del teléfono. También podés usar la cámara normal: la factura se abre en la tienda web, con la misma cuenta.',
+  },
+  'app-failed': {
+    title: 'No pudimos abrir el escáner',
+    body: 'Probá de nuevo. Si sigue sin abrir, usá la cámara normal de tu teléfono: la factura se abre en la tienda web, con la misma cuenta.',
   },
 };
 
@@ -68,6 +92,50 @@ export default function GoldInvoiceScanner({ onToken, onClose }) {
   const videoRef = useRef(null);
   const [mode, setMode] = useState(startMode);
   const [hint, setHint] = useState('');
+  const mountedRef = useRef(true);
+  const appScanRef = useRef(false);
+  const appAutoOpenedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const scanWithApp = useCallback(async () => {
+    if (appScanRef.current) return;
+    appScanRef.current = true;
+    setMode('app-scanning');
+    setHint('');
+    let result = { status: 'failed' };
+    try {
+      const { scanQrWithApp } = await import('./goldAppScanner');
+      result = await scanQrWithApp({ instructions: APP_SCAN_INSTRUCTIONS });
+    } catch {
+      // The scanner file did not load: same as a scanner that did not open.
+    }
+    appScanRef.current = false;
+    if (!mountedRef.current) return;
+    if (result.status === 'scanned') {
+      const token = parseGoldClaimUrl(result.text, { allowedOrigins: [GOLD_CLAIM_ORIGIN] });
+      if (token) {
+        onToken(token);
+        return;
+      }
+      if (result.text) setHint(FOREIGN_QR_HINT);
+    }
+    if (result.status === 'denied') setMode('app-denied');
+    else if (result.status === 'failed') setMode('app-failed');
+    else setMode('app');
+  }, [onToken]);
+
+  // The app opens its scanner as soon as this screen opens, like the web camera.
+  useEffect(() => {
+    if (appAutoOpenedRef.current || startMode() !== 'app-scanning') return;
+    appAutoOpenedRef.current = true;
+    scanWithApp();
+  }, [scanWithApp]);
 
   useEffect(() => {
     if (startMode() !== 'starting') return undefined;
@@ -115,7 +183,7 @@ export default function GoldInvoiceScanner({ onToken, onClose }) {
                 onToken(token);
                 return;
               }
-              if (code.rawValue) setHint('Ese QR no es de una factura de San Martín.');
+              if (code.rawValue) setHint(FOREIGN_QR_HINT);
             }
           } catch {
             // A frame that cannot be read: try the next one.
@@ -156,6 +224,19 @@ export default function GoldInvoiceScanner({ onToken, onClose }) {
               </p>
               <p className="gold-inv-muted">La cámara solo se usa mientras esta pantalla está abierta.</p>
             </>
+          ) : mode === 'app' || mode === 'app-scanning' ? (
+            <>
+              <div className="gold-inv-status">
+                <span className="gold-inv-status__icon">
+                  <GoldIcon name="camera" size={28} />
+                </span>
+                <h1>Escaneá el QR de la pantalla de caja</h1>
+                <p>La cámara de la app lee el QR y te muestra los puntos de tu factura.</p>
+              </div>
+              <p className="gold-inv-camera__label" role="status">
+                {mode === 'app-scanning' ? 'Abriendo la cámara…' : hint}
+              </p>
+            </>
           ) : (
             <>
               <div className="gold-inv-status">
@@ -169,6 +250,17 @@ export default function GoldInvoiceScanner({ onToken, onClose }) {
             </>
           )}
           <div className="gold-inv-actions">
+            {['app', 'app-scanning', 'app-denied', 'app-failed'].includes(mode) && (
+              <button
+                type="button"
+                className="gold-inv-button"
+                onClick={scanWithApp}
+                disabled={mode === 'app-scanning'}
+                aria-busy={mode === 'app-scanning'}
+              >
+                {mode === 'app' || mode === 'app-scanning' ? 'Escanear el QR de la caja' : 'Probar de nuevo'}
+              </button>
+            )}
             <button type="button" className="gold-inv-button is-quiet" onClick={onClose}>
               Volver a Miembro Gold
             </button>

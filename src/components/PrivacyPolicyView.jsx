@@ -58,6 +58,14 @@ export default function PrivacyPolicyView() {
             permiso, aunque algunas funciones de delivery no estaran disponibles.
           </p>
 
+          <h2>Camara para Miembro Gold</h2>
+          <p>
+            La camara se usa solo para leer el QR de tu factura en la pantalla de caja y sumar tus puntos
+            Miembro Gold. Se abre cuando eliges escanear la factura y se cierra al terminar. No tomamos ni
+            guardamos fotos ni video, y no accedemos a tu galeria. Puedes rechazar el permiso y abrir el QR
+            con la camara normal de tu telefono.
+          </p>
+
           <h2>Perfil sin fotografia</h2>
           <p>
             El perfil actualizado muestra un icono de persona y no permite elegir ni subir fotos.

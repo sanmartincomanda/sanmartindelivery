@@ -35,6 +35,8 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Usamos la cámara solo para leer el QR de tu factura en la caja y sumar tus puntos Miembro Gold. No tomamos ni guardamos fotos.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Usamos tu ubicación para colocar el pin de entrega y mostrar las sucursales disponibles.</string>
 	<key>UILaunchStoryboardName</key>

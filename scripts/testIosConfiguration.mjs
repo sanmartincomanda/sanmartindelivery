@@ -14,6 +14,14 @@ assert.match(google, /<key>BUNDLE_ID<\/key>\s*<string>com\.sanmartinsr\.app<\/st
 assert.match(google, /<key>PROJECT_ID<\/key>\s*<string>comanda-digital-ac1ec<\/string>/);
 assert.match(project, /GoogleService-Info\.plist in Resources/);
 assert.ok(!info.includes('<string>armv7</string>'));
+// Miembro Gold QR scanner: the plugin is in the app's Swift package and the
+// camera text exists (iOS closes the app on a camera request without it).
+const spm = read('ios/App/CapApp-SPM/Package.swift');
+assert.match(spm, /\.package\(name: "CapacitorBarcodeScanner", path: "\.\.\/\.\.\/\.\.\/node_modules\/@capacitor\/barcode-scanner"\)/);
+assert.match(spm, /\.product\(name: "CapacitorBarcodeScanner", package: "CapacitorBarcodeScanner"\)/);
+assert.match(info, /<key>NSCameraUsageDescription<\/key>\s*<string>[^<]+<\/string>/);
+assert.match(read('node_modules/@capacitor/barcode-scanner/Package.swift'), /platforms: \[\.iOS\(\.v15\)\]/, 'Plugin needs iOS 15, like the app');
+assert.match(project, /IPHONEOS_DEPLOYMENT_TARGET = 1[5-9]\.\d;/);
 assert.match(read('ios/App/App/App.entitlements'), /com\.apple\.developer\.applesignin/);
 assert.equal((project.match(/CODE_SIGN_ENTITLEMENTS = App\/App.entitlements;/g) || []).length, 2);
 assert.ok(JSON.parse(read('capacitor.config.json')).plugins.FirebaseAuthentication.providers.includes('apple.com'));

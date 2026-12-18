@@ -35,4 +35,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- The Miembro Gold QR scanner (@capacitor/barcode-scanner) adds the CAMERA
+         permission. The camera is optional: phones without one can still install
+         the app and use the rest of the store. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 </manifest>
