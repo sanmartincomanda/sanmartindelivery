@@ -1,0 +1,976 @@
+// Card payments with BAC Credomatic through Powertranz (SPI + hosted page + 3DS).
+//
+// Flow: the store creates the order, then asks `start`. The server reserves the
+// estimated total plus a margin on weighed products (Auth). The customer types
+// the card on Powertranz's hosted page and passes 3D Secure; Powertranz's page
+// posts the result to our response URL, where `complete` finishes the Auth.
+// When the order has its final weighed total, `capture` charges only that total
+// and Powertranz releases the rest. Cancelled before capture: `void`. Cancelled
+// after capture: `refund`, admins only.
+//
+// Rules this module keeps:
+// - Amounts come from the order stored in Firebase, never from the browser.
+// - Payment state lives in storePayments/bac/{orderKey}; only this server writes
+//   it (Admin SDK). Clients can write any field when they create an order, so
+//   nothing inside `orders` is trusted as proof of payment.
+// - A capture needs a final total saved AFTER the card was authorized. Clients
+//   cannot change an order after creating it, so only staff or the SICAR sync
+//   can produce that.
+// - Never store card numbers, CVV, the SPI token or the Powertranz password.
+// - When Powertranz does not answer a financial call, the payment goes to
+//   `verifying` and nothing is retried blindly.
+//
+// Powertranz response formats were taken from its integration guide and public
+// integrations; the transaction lookup (`verify`) only records what Powertranz
+// returns until its format is confirmed in staging.
+import crypto from 'node:crypto';
+
+export const BAC_ONLINE_PAYMENT = 'TARJETA EN LINEA BAC';
+
+export const BAC_PATHS = {
+  payments: 'storePayments/bac',
+  settings: 'storePaymentSettings/bac',
+  locks: 'storePaymentLocks/bac',
+  orders: 'orders',
+  userRoles: 'userRoles',
+  storeUsers: 'storeUsers',
+};
+
+export const BAC_DEFAULTS = Object.freeze({
+  enabled: false,
+  marginPercent: 10,
+  maxScheduleDays: 3,
+  cardWindowMinutes: 30,
+  captureWindowHours: 96,
+  captureWarningHours: 72,
+  maxStartsPerOrder: 5,
+  maxCaptureAttempts: 3,
+});
+
+const POWERTRANZ_BASE = {
+  staging: 'https://staging.ptranz.com/api',
+  production: 'https://gateway.ptranz.com/api',
+};
+
+const DEFAULT_RESPONSE_URL = 'https://tienda.sanmartinsr.com/.netlify/functions/bac-payment-response';
+const DEFAULT_RETURN_ORIGIN = 'https://tienda.sanmartinsr.com';
+
+const WEIGHT_UNITS = new Set([
+  'lb', 'lbs', 'libra', 'libras', 'kg', 'kgs', 'kilo', 'kilos', 'kilogramo', 'kilogramos',
+  'oz', 'onza', 'onzas', 'g', 'gr', 'gramo', 'gramos',
+]);
+const DELIVERY_SERVICE_ITEM_CODES = new Set(['00171', '00172', '00247', '00248', '00249']);
+
+// Payment states. `verifying` means Powertranz did not answer a financial call;
+// an admin resolves it after checking the Powertranz portal.
+export const BAC_STATUS = Object.freeze({
+  STARTING: 'starting',
+  START_FAILED: 'start_failed',
+  AWAITING_CARD: 'awaiting_card',
+  COMPLETING: 'completing',
+  AUTHORIZED: 'authorized',
+  DECLINED: 'declined',
+  EXPIRED: 'expired',
+  CAPTURING: 'capturing',
+  CAPTURED: 'captured',
+  VOIDING: 'voiding',
+  VOIDED: 'voided',
+  REFUNDING: 'refunding',
+  REFUNDED: 'refunded',
+  VERIFYING: 'verifying',
+  NEEDS_REVIEW: 'needs_review',
+});
+
+const RESTARTABLE = new Set([
+  BAC_STATUS.START_FAILED, BAC_STATUS.AWAITING_CARD, BAC_STATUS.DECLINED, BAC_STATUS.EXPIRED,
+]);
+
+export const fail = (message, statusCode = 400, code = 'BAC_PAYMENT_ERROR') => {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  error.code = code;
+  throw error;
+};
+
+export const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+
+const normalizeText = (value) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+
+export const isBacOnlinePayment = (value) => normalizeText(value).toUpperCase() === BAC_ONLINE_PAYMENT;
+
+export const isSafeKey = (value) => /^[A-Za-z0-9_-]{1,120}$/.test(String(value || ''));
+
+const stageOf = (estado) => {
+  const stage = normalizeText(estado || 'Pendiente');
+  return stage === 'listo' ? 'preparado' : stage;
+};
+const isCancelledOrder = (order) => ['cancel', 'anulad'].some((word) => stageOf(order?.estado).includes(word));
+
+const hashToken = (token) => crypto.createHash('sha256').update(String(token || '')).digest('hex');
+
+// ---------------------------------------------------------------------------
+// Configuration (Netlify environment). Secrets never leave this module.
+
+export const getBacConfig = (env = process.env) => {
+  const environment = String(env.BAC_PTZ_ENV || 'staging').trim().toLowerCase();
+  if (!POWERTRANZ_BASE[environment]) fail('BAC_PTZ_ENV debe ser staging o production.', 503, 'BAC_NOT_CONFIGURED');
+
+  let baseUrl = POWERTRANZ_BASE[environment];
+  const override = String(env.BAC_PTZ_BASE_URL || '').trim();
+  if (override) {
+    // Only for the local simulated Powertranz in tests.
+    const url = new URL(override);
+    if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname)) {
+      fail('BAC_PTZ_BASE_URL solo se permite para pruebas locales.', 503, 'BAC_NOT_CONFIGURED');
+    }
+    baseUrl = override.replace(/\/$/, '');
+  }
+
+  const config = {
+    environment,
+    baseUrl,
+    powerTranzId: String(env.BAC_PTZ_ID || '').trim(),
+    powerTranzPassword: String(env.BAC_PTZ_PASSWORD || '').trim(),
+    pageSet: String(env.BAC_HPP_PAGESET || '').trim(),
+    pageName: String(env.BAC_HPP_PAGENAME || '').trim(),
+    currency: String(env.BAC_CURRENCY || '558').trim(),
+    responseUrl: String(env.BAC_RESPONSE_URL || DEFAULT_RESPONSE_URL).trim(),
+    returnOrigin: String(env.BAC_RETURN_ORIGIN || DEFAULT_RETURN_ORIGIN).trim().replace(/\/$/, ''),
+    timeoutMs: Math.min(9000, Math.max(500, Number(env.BAC_TIMEOUT_MS || 8000))),
+  };
+
+  const missing = [
+    ['BAC_PTZ_ID', config.powerTranzId],
+    ['BAC_PTZ_PASSWORD', config.powerTranzPassword],
+    ['BAC_HPP_PAGESET', config.pageSet],
+    ['BAC_HPP_PAGENAME', config.pageName],
+  ].filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length) fail(`Faltan variables de BAC: ${missing.join(', ')}.`, 503, 'BAC_NOT_CONFIGURED');
+  if (!config.pageSet.startsWith('PTZ/')) fail('BAC_HPP_PAGESET debe empezar con PTZ/.', 503, 'BAC_NOT_CONFIGURED');
+  if (!/^\d{3}$/.test(config.currency)) fail('BAC_CURRENCY debe ser un codigo numerico ISO 4217.', 503, 'BAC_NOT_CONFIGURED');
+  if (!/^https:\/\//.test(config.responseUrl)) fail('BAC_RESPONSE_URL debe usar https.', 503, 'BAC_NOT_CONFIGURED');
+  return config;
+};
+
+export const isBacConfigured = (env = process.env) => {
+  try {
+    getBacConfig(env);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Powertranz HTTP. A network error, a timeout or a 5xx is "uncertain": the
+// operation may or may not have happened.
+
+export const powertranzRequest = async (config, path, { method = 'POST', body, fetchImpl = globalThis.fetch } = {}) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+  let response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'PowerTranz-PowerTranzId': config.powerTranzId,
+        'PowerTranz-PowerTranzPassword': config.powerTranzPassword,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: controller.signal,
+    });
+  } catch {
+    const error = new Error('Powertranz no respondio.');
+    error.code = 'PTZ_UNREACHABLE';
+    error.uncertain = true;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let data = null;
+  try {
+    const text = await response.text();
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (response.status >= 500) {
+    const error = new Error(`Powertranz respondio ${response.status}.`);
+    error.code = 'PTZ_SERVER_ERROR';
+    error.uncertain = true;
+    throw error;
+  }
+  return { status: response.status, data: data && typeof data === 'object' ? data : {} };
+};
+
+const ptzMessage = (data = {}) => {
+  const errors = Array.isArray(data.Errors) ? data.Errors : [];
+  const first = errors[0] || {};
+  return String(data.ResponseMessage || first.Message || first.message || '').slice(0, 200);
+};
+
+const ptzSummary = (data = {}) => ({
+  approved: data.Approved === true,
+  isoResponseCode: String(data.IsoResponseCode || ''),
+  responseMessage: ptzMessage(data),
+});
+
+// ---------------------------------------------------------------------------
+// Amounts.
+
+const isWeighedItem = (item = {}) => {
+  const code = String(item?.codigo ?? item?.code ?? '').trim();
+  const sourceType = normalizeText(item?.sourceType);
+  if (DELIVERY_SERVICE_ITEM_CODES.has(code) || sourceType === 'delivery' || sourceType === 'reward') return false;
+  return WEIGHT_UNITS.has(normalizeText(item?.unidad ?? item?.unit));
+};
+
+const itemAmount = (item = {}) => {
+  const subtotal = Number(item?.subtotal);
+  if (Number.isFinite(subtotal)) return subtotal;
+  return Number(item?.cantidad ?? item?.quantity ?? 0) * Number(item?.precioUnitario ?? item?.price ?? 0);
+};
+
+export const computeReserve = (order = {}, settings = BAC_DEFAULTS) => {
+  const estimatedTotal = roundMoney(order.total);
+  const items = Array.isArray(order.items) ? order.items : Object.values(order.items || {});
+  const weighedSubtotal = roundMoney(items.filter(isWeighedItem).reduce((sum, item) => sum + Math.max(0, itemAmount(item)), 0));
+  const marginPercent = Number(settings.marginPercent);
+  const marginAmount = roundMoney((weighedSubtotal * marginPercent) / 100);
+  return {
+    estimatedTotal,
+    weighedSubtotal,
+    marginPercent,
+    marginAmount,
+    reservedAmount: roundMoney(estimatedTotal + marginAmount),
+  };
+};
+
+export const managuaDate = (now = Date.now()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Managua', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date(now));
+
+const daysUntil = (isoDate, now) => {
+  const match = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const [year, month, day] = managuaDate(now).split('-').map(Number);
+  return Math.round((Date.UTC(+match[1], +match[2] - 1, +match[3]) - Date.UTC(year, month - 1, day)) / 86_400_000);
+};
+
+// ---------------------------------------------------------------------------
+// Settings, roles and locks.
+
+export const readBacSettings = async (database) => {
+  const stored = (await database.ref(BAC_PATHS.settings).get()).val() || {};
+  const margin = Number(stored.marginPercent);
+  const scheduleDays = Number(stored.maxScheduleDays);
+  return {
+    ...BAC_DEFAULTS,
+    enabled: stored.enabled === true,
+    marginPercent: Number.isFinite(margin) && margin >= 0 && margin <= 30 ? margin : BAC_DEFAULTS.marginPercent,
+    maxScheduleDays: Number.isFinite(scheduleDays) && scheduleDays >= 0 && scheduleDays <= 3
+      ? Math.floor(scheduleDays) : BAC_DEFAULTS.maxScheduleDays,
+    allowNon3ds: stored.allowNon3ds === true,
+    testers: stored.testers && typeof stored.testers === 'object' ? stored.testers : {},
+  };
+};
+
+export const isAvailableFor = (settings, uid) => settings.enabled === true || settings.testers?.[uid] === true;
+
+const readRole = async (database, uid) => (await database.ref(`${BAC_PATHS.userRoles}/${uid}`).get()).val() || {};
+
+// Same people who can read the order in Firebase rules, minus clients and drivers.
+export const staffCanAccess = (role = {}, order = {}) => {
+  const name = role.role;
+  if (name === 'admin') return true;
+  if (name === 'branch_admin') return Boolean(role.branchId) && order.storeBranchId === role.branchId;
+  if (name === 'operator' || name === 'kitchen') return order.storeBranchId === 'granada';
+  if (name === 'service') return Boolean(role.branchId) && (order.storeBranchId === role.branchId || order.storeBranchCode === role.branchId);
+  return false;
+};
+
+const acquireLock = async (database, orderKey, now = Date.now()) => {
+  const owner = crypto.randomUUID();
+  const lockRef = database.ref(`${BAC_PATHS.locks}/${orderKey}`);
+  const result = await lockRef.transaction((current) => {
+    if (current?.expiresAt && Number(current.expiresAt) > now) return undefined;
+    return { owner, expiresAt: now + 45_000 };
+  }, undefined, false);
+  if (!result.committed || result.snapshot.val()?.owner !== owner) {
+    fail('El pago de este pedido se esta procesando. Intenta de nuevo en unos segundos.', 409, 'PAYMENT_BUSY');
+  }
+  return async () => {
+    const snapshot = await lockRef.get();
+    if (snapshot.val()?.owner === owner) await lockRef.remove();
+  };
+};
+
+const paymentRef = (database, orderKey) => database.ref(`${BAC_PATHS.payments}/${orderKey}`);
+const readPayment = async (database, orderKey) => (await paymentRef(database, orderKey).get()).val();
+const readOrder = async (database, orderKey) => (await database.ref(`${BAC_PATHS.orders}/${orderKey}`).get()).val();
+
+const logEvent = (database, orderKey, event, by, detail = {}, now = Date.now()) =>
+  paymentRef(database, orderKey).child('history').push({ at: now, event, by: String(by || 'system'), ...detail });
+
+// Moves a payment from one of `from` to `to` atomically, so two requests can
+// never run the same Powertranz operation. Returns the payment before the move.
+const transition = async (database, orderKey, from, to, patch = {}, guard = () => true) => {
+  let before = null;
+  const result = await paymentRef(database, orderKey).transaction((current) => {
+    if (current === null) return null; // first run sees the local cache: ask the server
+    if (!from.includes(current.status) || !guard(current)) return undefined;
+    before = current;
+    return { ...current, ...patch, status: to };
+  }, undefined, false);
+  return result.committed && before ? before : null;
+};
+
+// ---------------------------------------------------------------------------
+// Views.
+
+export const publicPaymentView = (payment = {}) => ({
+  status: payment.status || null,
+  reservedAmount: Number(payment.reservedAmount || 0),
+  estimatedTotal: Number(payment.estimatedTotal || 0),
+  marginAmount: Number(payment.marginAmount || 0),
+  capturedAmount: Number(payment.capturedAmount || 0),
+  releasedAmount: Number(payment.releasedAmount || 0),
+  refundedAmount: Number(payment.refundedAmount || 0),
+  cardBrand: payment.cardBrand || '',
+  declineReason: payment.declineReason || '',
+  authorizedAt: payment.authorizedAt || null,
+  capturedAt: payment.capturedAt || null,
+});
+
+export const staffPaymentView = (payment = {}) => ({
+  ...publicPaymentView(payment),
+  transactionId: payment.transactionId || '',
+  authorizationCode: payment.authorizationCode || '',
+  rrn: payment.rrn || '',
+  captureDeadline: payment.captureDeadline || null,
+  pendingOperation: payment.pendingOperation || '',
+  attention: payment.attention || null,
+  lastError: payment.lastError || null,
+});
+
+// ---------------------------------------------------------------------------
+// Start: reserve on the hosted page.
+
+const splitName = (fullName = '') => {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  return { first: (parts.shift() || 'Cliente').slice(0, 30), last: (parts.join(' ') || 'San Martin').slice(0, 30) };
+};
+
+const buildAuthRequest = ({ config, transactionId, orderKey, amount, order, email }) => {
+  const name = splitName(order.cliente);
+  return {
+    TransactionIdentifier: transactionId,
+    TotalAmount: amount,
+    CurrencyCode: config.currency,
+    ThreeDSecure: true,
+    OrderIdentifier: orderKey,
+    AddressMatch: false,
+    BillingAddress: {
+      FirstName: name.first,
+      LastName: name.last,
+      CountryCode: '558',
+      ...(email ? { EmailAddress: email.slice(0, 50) } : {}),
+      ...(order.telefono ? { PhoneNumber: String(order.telefono).replace(/[^\d+]/g, '').slice(0, 20) } : {}),
+    },
+    ExtendedData: {
+      ThreeDSecure: { ChallengeWindowSize: 5, ChallengeIndicator: '01' },
+      MerchantResponseUrl: config.responseUrl,
+      HostedPage: { PageSet: config.pageSet, PageName: config.pageName },
+    },
+  };
+};
+
+export const startBacPayment = async ({ database, config, uid, orderKey, now = Date.now(), fetchImpl }) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const settings = await readBacSettings(database);
+  if (!isAvailableFor(settings, uid)) fail('El pago con tarjeta BAC no esta disponible.', 403, 'BAC_DISABLED');
+
+  const order = await readOrder(database, orderKey);
+  if (!order || order.storeUserKey !== uid) fail('No encontramos tu pedido.', 404, 'ORDER_NOT_FOUND');
+  if (order.canal !== 'tienda_virtual' || !isBacOnlinePayment(order.metodoPago)) {
+    fail('Este pedido no se paga con tarjeta BAC.', 409, 'NOT_BAC_ORDER');
+  }
+  if (stageOf(order.estado) !== 'pendiente') fail('Este pedido ya no se puede pagar con tarjeta.', 409, 'ORDER_NOT_PAYABLE');
+  const days = daysUntil(order.scheduledDeliveryDate, now);
+  if (days !== null && days > settings.maxScheduleDays) {
+    fail(`La tarjeta BAC solo se puede usar para entregas de hoy a ${settings.maxScheduleDays} dias.`, 409, 'SCHEDULE_TOO_FAR');
+  }
+  const reserve = computeReserve(order, settings);
+  if (!(reserve.reservedAmount > 0)) fail('El pedido no tiene un total para pagar.', 409, 'NOTHING_TO_PAY');
+
+  const release = await acquireLock(database, orderKey, now);
+  try {
+    const existing = await readPayment(database, orderKey);
+    if (existing && !RESTARTABLE.has(existing.status)) {
+      fail('Este pedido ya tiene un pago con tarjeta en curso.', 409, 'PAYMENT_EXISTS');
+    }
+    const starts = Number(existing?.starts || 0);
+    if (starts >= settings.maxStartsPerOrder) fail('Llegaste al limite de intentos con tarjeta para este pedido.', 429, 'TOO_MANY_ATTEMPTS');
+
+    const transactionId = crypto.randomUUID();
+    const email = String((await database.ref(`${BAC_PATHS.storeUsers}/${uid}/email`).get()).val() || '').trim();
+    await paymentRef(database, orderKey).update({
+      provider: 'bac',
+      orderKey,
+      storeUserKey: uid,
+      storeBranchId: String(order.storeBranchId || ''),
+      currency: config.currency,
+      environment: config.environment,
+      ...reserve,
+      transactionId,
+      status: BAC_STATUS.STARTING,
+      starts: starts + 1,
+      createdAt: existing?.createdAt || now,
+      startedAt: now,
+      updatedAt: now,
+      spiTokenHash: null,
+      declineReason: null,
+      lastError: null,
+    });
+
+    let result;
+    try {
+      result = await powertranzRequest(config, '/spi/auth', {
+        body: buildAuthRequest({ config, transactionId, orderKey, amount: reserve.reservedAmount, order, email }),
+        fetchImpl,
+      });
+    } catch (error) {
+      // Nothing is reserved until /spi/payment, so a failed start is safe to retry.
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.START_FAILED, updatedAt: now, lastError: { code: error.code || 'PTZ_ERROR', at: now },
+      });
+      fail('No pudimos abrir el pago con tarjeta. Intenta de nuevo.', 502, 'BAC_START_FAILED');
+    }
+
+    const data = result.data;
+    if (data.IsoResponseCode !== 'SP4' || !data.RedirectData || !data.SpiToken) {
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.START_FAILED,
+        updatedAt: now,
+        lastError: { code: String(data.IsoResponseCode || result.status), message: ptzMessage(data), at: now },
+      });
+      fail('No pudimos abrir el pago con tarjeta. Intenta de nuevo.', 502, 'BAC_START_FAILED');
+    }
+
+    await paymentRef(database, orderKey).update({
+      status: BAC_STATUS.AWAITING_CARD,
+      spiTokenHash: hashToken(data.SpiToken),
+      updatedAt: now,
+    });
+    await logEvent(database, orderKey, 'started', uid, { amount: reserve.reservedAmount }, now);
+    return { redirectData: String(data.RedirectData), ...publicPaymentView({ ...reserve, status: BAC_STATUS.AWAITING_CARD }) };
+  } finally {
+    await release();
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Complete: Powertranz's page posts SpiToken + Response to our response URL
+// from the customer's browser. That post is untrusted: it only tells us which
+// payment to look at. The result that counts comes from /spi/payment.
+
+const readThreeDs = (response = {}) => {
+  const tds = response?.RiskManagement?.ThreeDSecure || response?.ThreeDSecure || {};
+  return {
+    status: String(tds.AuthenticationStatus || '').toUpperCase(),
+    eci: String(tds.Eci || tds.ECI || ''),
+  };
+};
+
+export const parseResponsePost = (fields = {}) => {
+  let response = fields.Response ?? fields.response ?? '';
+  if (typeof response === 'string') {
+    try {
+      response = response ? JSON.parse(response) : {};
+    } catch {
+      response = {};
+    }
+  }
+  if (!response || typeof response !== 'object') response = {};
+  const spiToken = String(fields.SpiToken || fields.spiToken || response.SpiToken || '').trim();
+  return {
+    spiToken,
+    orderKey: String(response.OrderIdentifier || '').trim(),
+    transactionId: String(response.TransactionIdentifier || '').trim(),
+    isoResponseCode: String(response.IsoResponseCode || '').toUpperCase(),
+    threeDs: readThreeDs(response),
+  };
+};
+
+const decideThreeDs = (post, settings) => {
+  if (post.isoResponseCode === '3D1') {
+    return settings.allowNon3ds ? { proceed: true } : { proceed: false, reason: 'CARD_NOT_3DS' };
+  }
+  if (post.isoResponseCode !== '3D0') return { proceed: false, reason: '3DS_ERROR' };
+  if (['Y', 'A'].includes(post.threeDs.status)) return { proceed: true };
+  if (post.threeDs.status === 'U') return { proceed: false, reason: '3DS_UNAVAILABLE' };
+  return { proceed: false, reason: '3DS_FAILED' };
+};
+
+export const completeBacPayment = async ({ database, config, fields, now = Date.now(), fetchImpl }) => {
+  const post = parseResponsePost(fields);
+  if (!isSafeKey(post.orderKey) || !post.transactionId || !post.spiToken) return { outcome: 'unknown' };
+
+  const payment = await readPayment(database, post.orderKey);
+  const base = { orderKey: post.orderKey, storeBranchId: payment?.storeBranchId || '' };
+  if (!payment || payment.transactionId !== post.transactionId) return { ...base, outcome: 'stale' };
+  if (payment.status !== BAC_STATUS.AWAITING_CARD) {
+    // A repeated post for this same attempt (double tap, reload): show how it
+    // ended, without calling Powertranz again.
+    if ([BAC_STATUS.AUTHORIZED, BAC_STATUS.CAPTURED].includes(payment.status)) {
+      return { ...base, outcome: 'authorized', reservedAmount: payment.reservedAmount };
+    }
+    if (payment.status === BAC_STATUS.DECLINED) return { ...base, outcome: 'declined', reason: payment.declineReason };
+    if ([BAC_STATUS.COMPLETING, BAC_STATUS.VERIFYING, BAC_STATUS.NEEDS_REVIEW].includes(payment.status)) {
+      return { ...base, outcome: 'verifying' };
+    }
+    return { ...base, outcome: 'stale' };
+  }
+  if (payment.spiTokenHash !== hashToken(post.spiToken)) return { ...base, outcome: 'stale' };
+
+  const settings = await readBacSettings(database);
+  const decision = decideThreeDs(post, settings);
+  const owned = await transition(database, post.orderKey, [BAC_STATUS.AWAITING_CARD], BAC_STATUS.COMPLETING,
+    { updatedAt: now, threeDs: post.threeDs }, (current) => current.transactionId === post.transactionId);
+  if (!owned) return { ...base, outcome: 'stale' };
+
+  if (!decision.proceed) {
+    await paymentRef(database, post.orderKey).update({
+      status: BAC_STATUS.DECLINED, declineReason: decision.reason, spiTokenHash: null, updatedAt: now,
+    });
+    await logEvent(database, post.orderKey, 'declined', 'powertranz', { reason: decision.reason }, now);
+    return { ...base, outcome: 'declined', reason: decision.reason };
+  }
+
+  let result;
+  try {
+    result = await powertranzRequest(config, '/spi/payment', { body: post.spiToken, fetchImpl });
+  } catch (error) {
+    await paymentRef(database, post.orderKey).update({
+      status: BAC_STATUS.VERIFYING, pendingOperation: 'authorize', spiTokenHash: null, updatedAt: now,
+      attention: { code: 'VERIFY_AUTHORIZATION', at: now },
+      lastError: { code: error.code || 'PTZ_ERROR', at: now },
+    });
+    await logEvent(database, post.orderKey, 'authorize_uncertain', 'system', {}, now);
+    return { ...base, outcome: 'verifying' };
+  }
+
+  const data = result.data;
+  const summary = ptzSummary(data);
+  const approved = summary.approved && summary.isoResponseCode === '00';
+  const sameTransaction = !data.TransactionIdentifier || data.TransactionIdentifier === payment.transactionId;
+  const sameAmount = data.TotalAmount === undefined || Math.abs(Number(data.TotalAmount) - Number(payment.reservedAmount)) < 0.005;
+
+  if (approved && (!sameTransaction || !sameAmount)) {
+    await paymentRef(database, post.orderKey).update({
+      status: BAC_STATUS.NEEDS_REVIEW, spiTokenHash: null, updatedAt: now,
+      attention: { code: 'AUTHORIZATION_MISMATCH', at: now },
+      lastError: { code: 'MISMATCH', message: `${data.TransactionIdentifier || ''} ${data.TotalAmount ?? ''}`.trim(), at: now },
+    });
+    await logEvent(database, post.orderKey, 'authorize_mismatch', 'powertranz', {}, now);
+    return { ...base, outcome: 'verifying' };
+  }
+
+  if (!approved) {
+    await paymentRef(database, post.orderKey).update({
+      status: BAC_STATUS.DECLINED, declineReason: 'ISSUER_DECLINED', spiTokenHash: null, updatedAt: now,
+      lastError: { code: summary.isoResponseCode, message: summary.responseMessage, at: now },
+    });
+    await logEvent(database, post.orderKey, 'declined', 'powertranz', { code: summary.isoResponseCode }, now);
+    return { ...base, outcome: 'declined', reason: 'ISSUER_DECLINED' };
+  }
+
+  const tds = readThreeDs(data);
+  await paymentRef(database, post.orderKey).update({
+    status: BAC_STATUS.AUTHORIZED,
+    authorizedAt: now,
+    captureDeadline: now + BAC_DEFAULTS.captureWindowHours * 3_600_000,
+    authorizationCode: String(data.AuthorizationCode || ''),
+    rrn: String(data.RRN || ''),
+    cardBrand: String(data.CardBrand || '').trim(),
+    threeDs: tds.status ? tds : post.threeDs,
+    spiTokenHash: null,
+    declineReason: null,
+    attention: null,
+    updatedAt: now,
+  });
+  await logEvent(database, post.orderKey, 'authorized', 'powertranz', { amount: payment.reservedAmount }, now);
+  return { ...base, outcome: 'authorized', reservedAmount: payment.reservedAmount };
+};
+
+// ---------------------------------------------------------------------------
+// Capture: charge the final weighed total.
+
+export const captureReadiness = (payment, order, now = Date.now()) => {
+  if (!payment || payment.status !== BAC_STATUS.AUTHORIZED) return { ready: false, reason: 'NOT_AUTHORIZED' };
+  if (!order || isCancelledOrder(order)) return { ready: false, reason: 'ORDER_CANCELLED' };
+  if (!['preparado', 'enviado', 'entregado'].includes(stageOf(order.estado))) return { ready: false, reason: 'NOT_PREPARED' };
+  if (order.totalAproximado !== false) return { ready: false, reason: 'TOTAL_NOT_FINAL' };
+  // The final total must have been saved after the authorization (see header).
+  const finalAt = Date.parse(String(order.totalActualizadoAt || ''));
+  if (!Number.isFinite(finalAt) || finalAt <= Number(payment.authorizedAt || 0)) return { ready: false, reason: 'TOTAL_NOT_FINAL' };
+  if (String(order.sicarQuote?.status || '') === 'pending') return { ready: false, reason: 'SICAR_PENDING' };
+  const total = roundMoney(order.total);
+  if (!(total > 0)) return { ready: false, reason: 'NOTHING_TO_CAPTURE' };
+  if (total > Number(payment.reservedAmount) + 0.004) return { ready: false, reason: 'OVER_LIMIT', total };
+  if (now > Number(payment.captureDeadline || 0)) return { ready: false, reason: 'AUTHORIZATION_EXPIRED', total };
+  return { ready: true, total };
+};
+
+export const captureBacPayment = async ({ database, config, orderKey, by = 'system', now = Date.now(), fetchImpl }) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const release = await acquireLock(database, orderKey, now);
+  try {
+    const [payment, order] = await Promise.all([readPayment(database, orderKey), readOrder(database, orderKey)]);
+    if (payment?.status === BAC_STATUS.CAPTURED) return { outcome: 'captured', payment: staffPaymentView(payment) };
+    const readiness = captureReadiness(payment, order, now);
+    if (!readiness.ready) {
+      if (['OVER_LIMIT', 'AUTHORIZATION_EXPIRED'].includes(readiness.reason) && payment?.attention?.code !== readiness.reason) {
+        await paymentRef(database, orderKey).update({
+          attention: { code: readiness.reason, at: now, ...(readiness.total ? { total: readiness.total } : {}) },
+          updatedAt: now,
+        });
+      }
+      return { outcome: 'not_ready', reason: readiness.reason };
+    }
+    const amount = readiness.total;
+    const owned = await transition(database, orderKey, [BAC_STATUS.AUTHORIZED], BAC_STATUS.CAPTURING,
+      { updatedAt: now, captureRequestedAmount: amount });
+    if (!owned) return { outcome: 'not_ready', reason: 'NOT_AUTHORIZED' };
+
+    let result;
+    try {
+      result = await powertranzRequest(config, '/capture', {
+        body: { TransactionIdentifier: payment.transactionId, TotalAmount: amount },
+        fetchImpl,
+      });
+    } catch (error) {
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.VERIFYING, pendingOperation: 'capture', updatedAt: now,
+        attention: { code: 'VERIFY_CAPTURE', at: now, total: amount },
+        lastError: { code: error.code || 'PTZ_ERROR', at: now },
+      });
+      await logEvent(database, orderKey, 'capture_uncertain', by, { amount }, now);
+      return { outcome: 'verifying' };
+    }
+
+    const summary = ptzSummary(result.data);
+    if (!summary.approved) {
+      const attempts = Number(payment.captureAttempts || 0) + 1;
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.AUTHORIZED,
+        captureAttempts: attempts,
+        updatedAt: now,
+        lastError: { code: summary.isoResponseCode || String(result.status), message: summary.responseMessage, at: now },
+        ...(attempts >= BAC_DEFAULTS.maxCaptureAttempts ? { attention: { code: 'CAPTURE_FAILED', at: now, total: amount } } : {}),
+      });
+      await logEvent(database, orderKey, 'capture_declined', by, { amount, code: summary.isoResponseCode }, now);
+      return { outcome: 'declined', reason: 'CAPTURE_DECLINED' };
+    }
+
+    await paymentRef(database, orderKey).update({
+      status: BAC_STATUS.CAPTURED,
+      capturedAmount: amount,
+      releasedAmount: roundMoney(Number(payment.reservedAmount) - amount),
+      capturedAt: now,
+      capturedBy: String(by),
+      attention: null,
+      updatedAt: now,
+    });
+    await logEvent(database, orderKey, 'captured', by, { amount }, now);
+    return { outcome: 'captured', capturedAmount: amount };
+  } finally {
+    await release();
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Void: release everything (order cancelled before the capture).
+
+export const voidBacPayment = async ({ database, config, orderKey, by = 'system', reason = '', now = Date.now(), fetchImpl, requireCancelled = true }) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const release = await acquireLock(database, orderKey, now);
+  try {
+    const [payment, order] = await Promise.all([readPayment(database, orderKey), readOrder(database, orderKey)]);
+    if (payment?.status === BAC_STATUS.VOIDED) return { outcome: 'voided' };
+    if (!payment || payment.status !== BAC_STATUS.AUTHORIZED) return { outcome: 'not_ready', reason: 'NOT_AUTHORIZED' };
+    if (requireCancelled && !isCancelledOrder(order)) return { outcome: 'not_ready', reason: 'ORDER_NOT_CANCELLED' };
+
+    const owned = await transition(database, orderKey, [BAC_STATUS.AUTHORIZED], BAC_STATUS.VOIDING, { updatedAt: now });
+    if (!owned) return { outcome: 'not_ready', reason: 'NOT_AUTHORIZED' };
+    let result;
+    try {
+      result = await powertranzRequest(config, '/void', { body: { TransactionIdentifier: payment.transactionId }, fetchImpl });
+    } catch (error) {
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.VERIFYING, pendingOperation: 'void', updatedAt: now,
+        attention: { code: 'VERIFY_VOID', at: now },
+        lastError: { code: error.code || 'PTZ_ERROR', at: now },
+      });
+      await logEvent(database, orderKey, 'void_uncertain', by, {}, now);
+      return { outcome: 'verifying' };
+    }
+    const summary = ptzSummary(result.data);
+    if (!summary.approved) {
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.AUTHORIZED, updatedAt: now,
+        attention: { code: 'VOID_FAILED', at: now },
+        lastError: { code: summary.isoResponseCode || String(result.status), message: summary.responseMessage, at: now },
+      });
+      await logEvent(database, orderKey, 'void_declined', by, { code: summary.isoResponseCode }, now);
+      return { outcome: 'declined', reason: 'VOID_DECLINED' };
+    }
+    await paymentRef(database, orderKey).update({
+      status: BAC_STATUS.VOIDED,
+      releasedAmount: Number(payment.reservedAmount || 0),
+      voidedAt: now,
+      voidedBy: String(by),
+      voidReason: String(reason || '').slice(0, 200),
+      attention: null,
+      updatedAt: now,
+    });
+    await logEvent(database, orderKey, 'voided', by, reason ? { reason: String(reason).slice(0, 200) } : {}, now);
+    return { outcome: 'voided' };
+  } finally {
+    await release();
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Refund: give back all or part of a captured payment. Admins only.
+
+export const refundBacPayment = async ({ database, config, orderKey, by, reason, amount, now = Date.now(), fetchImpl }) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 5) fail('Escribe el motivo del reembolso.', 400, 'REASON_REQUIRED');
+  const release = await acquireLock(database, orderKey, now);
+  try {
+    const payment = await readPayment(database, orderKey);
+    if (!payment || payment.status !== BAC_STATUS.CAPTURED) fail('Solo se puede reembolsar un pago cobrado.', 409, 'NOT_CAPTURED');
+    const available = roundMoney(Number(payment.capturedAmount || 0) - Number(payment.refundedAmount || 0));
+    const refund = amount === undefined || amount === null || amount === '' ? available : roundMoney(amount);
+    if (!(refund > 0) || refund > available + 0.004) fail(`El reembolso debe ser de C$0.01 a C$${available.toFixed(2)}.`, 400, 'INVALID_AMOUNT');
+
+    const owned = await transition(database, orderKey, [BAC_STATUS.CAPTURED], BAC_STATUS.REFUNDING, { updatedAt: now, refundRequestedAmount: refund });
+    if (!owned) fail('El pago de este pedido se esta procesando.', 409, 'PAYMENT_BUSY');
+    let result;
+    try {
+      result = await powertranzRequest(config, '/refund', {
+        body: { Refund: true, TransactionIdentifier: payment.transactionId, TotalAmount: refund, CurrencyCode: payment.currency || config.currency },
+        fetchImpl,
+      });
+    } catch (error) {
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.VERIFYING, pendingOperation: 'refund', updatedAt: now,
+        attention: { code: 'VERIFY_REFUND', at: now, total: refund },
+        lastError: { code: error.code || 'PTZ_ERROR', at: now },
+      });
+      await logEvent(database, orderKey, 'refund_uncertain', by, { amount: refund, reason: cleanReason.slice(0, 200) }, now);
+      return { outcome: 'verifying' };
+    }
+    const summary = ptzSummary(result.data);
+    if (!summary.approved) {
+      await paymentRef(database, orderKey).update({
+        status: BAC_STATUS.CAPTURED, updatedAt: now,
+        lastError: { code: summary.isoResponseCode || String(result.status), message: summary.responseMessage, at: now },
+      });
+      await logEvent(database, orderKey, 'refund_declined', by, { amount: refund, code: summary.isoResponseCode }, now);
+      return { outcome: 'declined', reason: 'REFUND_DECLINED' };
+    }
+    const refundedAmount = roundMoney(Number(payment.refundedAmount || 0) + refund);
+    const full = refundedAmount >= Number(payment.capturedAmount || 0) - 0.004;
+    await paymentRef(database, orderKey).update({
+      status: full ? BAC_STATUS.REFUNDED : BAC_STATUS.CAPTURED,
+      refundedAmount,
+      refundedAt: now,
+      updatedAt: now,
+    });
+    await logEvent(database, orderKey, 'refunded', by, { amount: refund, reason: cleanReason.slice(0, 200) }, now);
+    return { outcome: full ? 'refunded' : 'partially_refunded', refundedAmount };
+  } finally {
+    await release();
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Verify and resolve: after a lost answer, look the transaction up and let an
+// admin settle the state once checked in the Powertranz portal.
+
+export const verifyBacPayment = async ({ database, config, orderKey, by, now = Date.now(), fetchImpl }) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const payment = await readPayment(database, orderKey);
+  if (!payment?.transactionId) fail('Este pedido no tiene pago con tarjeta.', 404, 'PAYMENT_NOT_FOUND');
+  const result = await powertranzRequest(config, `/Transactions/${encodeURIComponent(payment.transactionId)}`, { method: 'GET', fetchImpl });
+  const data = Array.isArray(result.data) ? result.data[result.data.length - 1] || {} : result.data;
+  const lookup = {
+    at: now,
+    by: String(by || 'system'),
+    httpStatus: result.status,
+    transactionId: String(data.TransactionIdentifier || ''),
+    approved: data.Approved === true,
+    isoResponseCode: String(data.IsoResponseCode || ''),
+    responseMessage: ptzMessage(data),
+    totalAmount: data.TotalAmount ?? null,
+    transactionType: data.TransactionType ?? null,
+  };
+  await paymentRef(database, orderKey).update({ lastLookup: lookup, updatedAt: now });
+  return { lookup };
+};
+
+const RESOLVABLE = {
+  authorize: [BAC_STATUS.AUTHORIZED, BAC_STATUS.DECLINED],
+  capture: [BAC_STATUS.CAPTURED, BAC_STATUS.AUTHORIZED],
+  void: [BAC_STATUS.VOIDED, BAC_STATUS.AUTHORIZED],
+  refund: [BAC_STATUS.REFUNDED, BAC_STATUS.CAPTURED],
+};
+
+export const resolveBacPayment = async ({ database, orderKey, by, status, note, now = Date.now() }) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const cleanNote = String(note || '').trim();
+  if (cleanNote.length < 5) fail('Escribe lo que viste en el portal de Powertranz.', 400, 'REASON_REQUIRED');
+  const payment = await readPayment(database, orderKey);
+  if (!payment || ![BAC_STATUS.VERIFYING, BAC_STATUS.NEEDS_REVIEW].includes(payment.status)) {
+    fail('Este pago no esta pendiente de verificacion.', 409, 'NOT_VERIFYING');
+  }
+  const operation = payment.status === BAC_STATUS.NEEDS_REVIEW ? 'authorize' : payment.pendingOperation;
+  if (!(RESOLVABLE[operation] || []).includes(status)) fail('Estado no valido para este pago.', 400, 'INVALID_STATUS');
+
+  const patch = { status, pendingOperation: null, attention: null, updatedAt: now };
+  if (status === BAC_STATUS.AUTHORIZED && operation === 'authorize') {
+    patch.authorizedAt = now;
+    patch.captureDeadline = now + BAC_DEFAULTS.captureWindowHours * 3_600_000;
+  }
+  if (status === BAC_STATUS.DECLINED) patch.declineReason = 'NOT_AUTHORIZED';
+  if (status === BAC_STATUS.CAPTURED && operation === 'capture') {
+    const amount = Number(payment.captureRequestedAmount || 0);
+    Object.assign(patch, { capturedAmount: amount, releasedAmount: roundMoney(Number(payment.reservedAmount) - amount), capturedAt: now });
+  }
+  if (status === BAC_STATUS.VOIDED) Object.assign(patch, { releasedAmount: Number(payment.reservedAmount || 0), voidedAt: now });
+  if (status === BAC_STATUS.REFUNDED) {
+    const refundedAmount = roundMoney(Number(payment.refundedAmount || 0) + Number(payment.refundRequestedAmount || 0));
+    Object.assign(patch, {
+      refundedAmount,
+      refundedAt: now,
+      status: refundedAmount >= Number(payment.capturedAmount || 0) - 0.004 ? BAC_STATUS.REFUNDED : BAC_STATUS.CAPTURED,
+    });
+  }
+  const owned = await transition(database, orderKey, [payment.status], patch.status, patch);
+  if (!owned) fail('El pago cambio mientras lo revisabas. Vuelve a abrirlo.', 409, 'PAYMENT_BUSY');
+  await logEvent(database, orderKey, 'resolved', by, { operation, status: patch.status, note: cleanNote.slice(0, 300) }, now);
+  return { outcome: 'resolved', status: patch.status };
+};
+
+// ---------------------------------------------------------------------------
+// Sweep (every 15 minutes): capture what is ready, void what was cancelled,
+// expire abandoned card pages and flag what needs a person.
+
+export const sweepBacPayments = async ({ database, config, now = Date.now(), fetchImpl, limit = 50 }) => {
+  const summary = { captured: 0, voided: 0, expired: 0, flagged: 0, waiting: 0, errors: 0 };
+  const byStatus = async (status) =>
+    Object.entries((await database.ref(BAC_PATHS.payments).orderByChild('status').equalTo(status).limitToFirst(limit).get()).val() || {});
+
+  for (const [orderKey, payment] of await byStatus(BAC_STATUS.AUTHORIZED)) {
+    try {
+      const order = await readOrder(database, orderKey);
+      if (!order || isCancelledOrder(order)) {
+        const result = await voidBacPayment({ database, config, orderKey, by: 'sweep', reason: 'Pedido cancelado', now, fetchImpl, requireCancelled: Boolean(order) });
+        if (result.outcome === 'voided') summary.voided++;
+        continue;
+      }
+      const readiness = captureReadiness(payment, order, now);
+      if (readiness.ready || ['OVER_LIMIT', 'AUTHORIZATION_EXPIRED'].includes(readiness.reason)) {
+        const result = await captureBacPayment({ database, config, orderKey, by: 'sweep', now, fetchImpl });
+        if (result.outcome === 'captured') summary.captured++;
+        else summary.flagged++;
+        continue;
+      }
+      const age = now - Number(payment.authorizedAt || now);
+      if (age > BAC_DEFAULTS.captureWarningHours * 3_600_000 && payment.attention?.code !== 'CAPTURE_DUE_SOON') {
+        await paymentRef(database, orderKey).update({ attention: { code: 'CAPTURE_DUE_SOON', at: now }, updatedAt: now });
+        summary.flagged++;
+      } else {
+        summary.waiting++;
+      }
+    } catch {
+      summary.errors++;
+    }
+  }
+
+  const cardWindow = BAC_DEFAULTS.cardWindowMinutes * 60_000;
+  for (const status of [BAC_STATUS.STARTING, BAC_STATUS.AWAITING_CARD, BAC_STATUS.START_FAILED]) {
+    for (const [orderKey, payment] of await byStatus(status)) {
+      if (now - Number(payment.startedAt || payment.createdAt || now) <= cardWindow) continue;
+      const moved = await transition(database, orderKey, [status], BAC_STATUS.EXPIRED, { spiTokenHash: null, updatedAt: now });
+      if (moved) {
+        await logEvent(database, orderKey, 'expired', 'sweep', {}, now);
+        summary.expired++;
+      }
+    }
+  }
+
+  // A function that died between "taking" an operation and saving its result
+  // leaves the payment in a working state. After 5 minutes it needs checking.
+  const working = {
+    [BAC_STATUS.COMPLETING]: 'authorize',
+    [BAC_STATUS.CAPTURING]: 'capture',
+    [BAC_STATUS.VOIDING]: 'void',
+    [BAC_STATUS.REFUNDING]: 'refund',
+  };
+  for (const [status, operation] of Object.entries(working)) {
+    for (const [orderKey, payment] of await byStatus(status)) {
+      if (now - Number(payment.updatedAt || 0) <= 5 * 60_000) continue;
+      const moved = await transition(database, orderKey, [status], BAC_STATUS.VERIFYING, {
+        pendingOperation: operation, spiTokenHash: null, updatedAt: now,
+        attention: { code: 'VERIFY_PAYMENT', at: now },
+      });
+      if (moved) await logEvent(database, orderKey, 'stuck', 'sweep', { operation }, now);
+    }
+  }
+
+  for (const [orderKey, payment] of await byStatus(BAC_STATUS.VERIFYING)) {
+    if (!payment.attention) {
+      await paymentRef(database, orderKey).update({ attention: { code: 'VERIFY_PAYMENT', at: now }, updatedAt: now });
+    }
+    summary.flagged++;
+  }
+  return summary;
+};
+
+// ---------------------------------------------------------------------------
+// Request helpers for the Netlify handlers.
+
+export const authorizeStaff = async (database, uid, orderKey) => {
+  const [role, order] = await Promise.all([readRole(database, uid), readOrder(database, orderKey)]);
+  if (!order) fail('No encontramos el pedido.', 404, 'ORDER_NOT_FOUND');
+  if (!staffCanAccess(role, order)) fail('No tienes permiso para este pedido.', 403, 'STAFF_REQUIRED');
+  return { role, order };
+};
+
+export const requireAdmin = async (database, uid) => {
+  const role = await readRole(database, uid);
+  if (role.role !== 'admin') fail('Solo un administrador puede hacer esto.', 403, 'ADMIN_REQUIRED');
+  return role;
+};
+
+export const readPaymentFor = async (database, uid, orderKey) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const [role, order, payment] = await Promise.all([readRole(database, uid), readOrder(database, orderKey), readPayment(database, orderKey)]);
+  if (!order) fail('No encontramos el pedido.', 404, 'ORDER_NOT_FOUND');
+  if (staffCanAccess(role, order)) return { payment: payment ? staffPaymentView(payment) : null };
+  if (order.storeUserKey === uid) return { payment: payment ? publicPaymentView(payment) : null };
+  fail('No encontramos el pedido.', 404, 'ORDER_NOT_FOUND');
+};

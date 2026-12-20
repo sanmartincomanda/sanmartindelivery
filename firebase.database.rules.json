@@ -815,6 +815,53 @@
     "goldExpiryJob": {
       ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
       ".write": false
+    },
+    "storePayments": {
+      "bac": {
+        ".read": "auth != null && (root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || ((root.child('userRoles').child(auth.uid).child('role').val() == 'branch_admin' || root.child('userRoles').child(auth.uid).child('role').val() == 'service') && query.orderByChild == 'storeBranchId' && query.equalTo == root.child('userRoles').child(auth.uid).child('branchId').val()) || ((root.child('userRoles').child(auth.uid).child('role').val() == 'operator' || root.child('userRoles').child(auth.uid).child('role').val() == 'kitchen') && query.orderByChild == 'storeBranchId' && query.equalTo == 'granada'))",
+        ".write": false,
+        ".indexOn": [
+          "status",
+          "storeBranchId"
+        ],
+        "$orderKey": {
+          ".read": "auth != null && (root.child('userRoles').child(auth.uid).child('role').val() == 'admin' || (root.child('userRoles').child(auth.uid).child('role').val() == 'branch_admin' && root.child('orders').child($orderKey).child('storeBranchId').val() == root.child('userRoles').child(auth.uid).child('branchId').val()) || ((root.child('userRoles').child(auth.uid).child('role').val() == 'operator' || root.child('userRoles').child(auth.uid).child('role').val() == 'kitchen') && root.child('orders').child($orderKey).child('storeBranchId').val() == 'granada') || (root.child('userRoles').child(auth.uid).child('role').val() == 'service' && (root.child('orders').child($orderKey).child('storeBranchId').val() == root.child('userRoles').child(auth.uid).child('branchId').val() || root.child('orders').child($orderKey).child('storeBranchCode').val() == root.child('userRoles').child(auth.uid).child('branchId').val())) || (root.child('userRoles').child(auth.uid).child('role').val() == 'client' && root.child('orders').child($orderKey).child('storeUserKey').val() == auth.uid))",
+          ".write": false
+        }
+      }
+    },
+    "storePaymentSettings": {
+      "bac": {
+        ".read": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
+        ".write": "auth != null && root.child('userRoles').child(auth.uid).child('role').val() == 'admin'",
+        ".validate": "newData.hasChildren(['enabled', 'marginPercent', 'maxScheduleDays'])",
+        "enabled": {
+          ".validate": "newData.isBoolean()"
+        },
+        "marginPercent": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 30"
+        },
+        "maxScheduleDays": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3"
+        },
+        "allowNon3ds": {
+          ".validate": "newData.isBoolean()"
+        },
+        "testers": {
+          "$uid": {
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "updatedBy": {
+          ".validate": "newData.isString() && newData.val() == auth.uid"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

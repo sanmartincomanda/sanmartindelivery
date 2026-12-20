@@ -139,6 +139,50 @@ igual.
 
 **Listo cuando:** pasen todas.
 
+**Estado: hecho en la rama `feature/bac-powertranz`, sin publicar.**
+
+**Archivos:**
+- `netlify/functions/_shared/bacPayments.mjs`: la lógica.
+- Las funciones `bac-payment` (acciones), `bac-payment-response` (respuesta del
+  banco) y `bac-payment-sweep` (cada 15 minutos).
+- Las reglas de `storePayments/bac` y `storePaymentSettings/bac`.
+- El Powertranz simulado (`scripts/qa/fakePowertranz.mjs`) y 25 pruebas
+  (`npm run test:bac-payments` con el emulador).
+
+**Cómo quedó:**
+- El pedido se paga con el método exacto `TARJETA EN LINEA BAC`. "POS BAC" sigue
+  siendo el datáfono y no se confunde.
+- Se cobra solo si:
+  - el pedido está preparado, enviado o entregado;
+  - el total ya no es aproximado;
+  - la cotización de SICAR no está pendiente;
+  - el total final se guardó después de autorizar la tarjeta.
+
+  Lo último evita que un cliente que escribe un "total final" al crear su
+  pedido provoque el cobro.
+- La página de pago abierta y sin terminar vence a los 30 minutos. El cliente
+  puede volver a intentar hasta 5 veces por pedido.
+- Las tarjetas sin 3D Secure versión 2 se rechazan por defecto, igual que el
+  estado U.
+- Si Powertranz no responde, el pago queda en "verificar". Un administrador lo
+  cierra después de mirar el portal, escribiendo lo que vio.
+
+**Para el paso 5:** hoy la tienda convierte cualquier método que diga
+"TARJETA" en POS. La opción BAC se tiene que revisar antes, y SICAR tiene que
+recibir el nombre correcto del método.
+
+**Para el paso 6:** en pedidos BAC, Comanda tiene que guardar el total final
+después de pesar aunque no cambie nada. Si no se guarda, no se cobra, y a las 72
+horas aparece el aviso. Al cancelar un pedido BAC ya cobrado, Comanda tiene que
+avisar que falta el reembolso: el repaso automático solo libera pedidos que
+todavía no se cobraron.
+
+**Para el paso 7, confirmar en staging:**
+- la forma exacta de la respuesta que llega del banco;
+- los campos de anulación;
+- el formato de la consulta de transacciones. Hoy solo se guarda lo que
+  responde, sin decidir nada con eso.
+
 ### Paso 5. Tienda: web, Android y iPhone
 **Quién:** yo.
 - La opción de pago y el aviso con el máximo a reservar.

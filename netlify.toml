@@ -11,6 +11,11 @@
 [functions."gold-expiry"]
   schedule = "17 * * * *"
 
+# BAC card payments: capture ready orders, void cancelled ones, flag the rest.
+# Every 15 minutes. It does nothing until the BAC_* variables exist in Netlify.
+[functions."bac-payment-sweep"]
+  schedule = "*/15 * * * *"
+
 [images]
   remote_images = [
     "https:\\/\\/firebasestorage\\.googleapis\\.com\\/.*",

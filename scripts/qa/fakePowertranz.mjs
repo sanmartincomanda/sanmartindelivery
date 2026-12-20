@@ -1,0 +1,145 @@
+// A local stand-in for Powertranz, for tests only. It answers the endpoints the
+// BAC flow uses (spi/auth, spi/payment, capture, void, refund, Transactions)
+// with the shapes from the Powertranz guide, checks the merchant headers and
+// keeps the money rules: capture at most what was authorized, once; void only
+// before capture; refund at most what was captured.
+//
+// `fake.once(endpoint, mode)` changes the next answer of one endpoint:
+//   'decline'  Approved false
+//   'hang'     do the operation but answer after the client gave up
+//   'error500' answer HTTP 500 without doing anything
+//   'mismatch' (spi/payment only) approve a different amount
+import http from 'node:http';
+import crypto from 'node:crypto';
+
+export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, hangMs = 1500 } = {}) => {
+  const transactions = new Map();
+  const tokens = new Map();
+  const queued = new Map();
+  const calls = [];
+
+  const takeMode = (endpoint) => {
+    const list = queued.get(endpoint) || [];
+    const mode = list.shift();
+    queued.set(endpoint, list);
+    return mode || 'ok';
+  };
+
+  const reply = (res, status, payload, delay = 0) => {
+    setTimeout(() => {
+      if (res.destroyed) return;
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    }, delay);
+  };
+  const declined = (transaction, message, code = '05') => ({
+    Approved: false,
+    IsoResponseCode: code,
+    ResponseMessage: message,
+    TransactionIdentifier: transaction?.id || '',
+  });
+
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://fake');
+      const path = url.pathname.replace(/^\/api/i, '').toLowerCase();
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
+      calls.push({ method: req.method, path, body, headers: req.headers });
+
+      if (req.headers['powertranz-powertranzid'] !== powerTranzId || req.headers['powertranz-powertranzpassword'] !== powerTranzPassword) {
+        return reply(res, 401, { Errors: [{ Code: '1', Message: 'Unauthorized' }] });
+      }
+      const endpoint = path.startsWith('/transactions/') ? 'transactions' : path.slice(1);
+      const mode = takeMode(endpoint);
+      if (mode === 'error500') return reply(res, 500, { Errors: [{ Code: '500', Message: 'Internal error' }] });
+      const delay = mode === 'hang' ? hangMs : 0;
+
+      if (req.method === 'POST' && path === '/spi/auth') {
+        const valid = body?.TransactionIdentifier && Number(body.TotalAmount) > 0 && body.ThreeDSecure === true &&
+          String(body?.ExtendedData?.HostedPage?.PageSet || '').startsWith('PTZ/') && body?.ExtendedData?.MerchantResponseUrl && !body.Source;
+        if (!valid) return reply(res, 400, { Errors: [{ Code: '400', Message: 'Invalid request' }] });
+        const token = `spi_${crypto.randomBytes(12).toString('hex')}`;
+        transactions.set(body.TransactionIdentifier, {
+          id: body.TransactionIdentifier, orderId: body.OrderIdentifier, amount: Number(body.TotalAmount),
+          currency: body.CurrencyCode, state: 'pending', captured: 0, refunded: 0, token, paymentCalls: 0,
+        });
+        tokens.set(token, body.TransactionIdentifier);
+        return reply(res, 200, {
+          TransactionType: 1, Approved: false, TransactionIdentifier: body.TransactionIdentifier,
+          TotalAmount: Number(body.TotalAmount), CurrencyCode: body.CurrencyCode, IsoResponseCode: 'SP4',
+          ResponseMessage: 'SPI Preprocessing complete', OrderIdentifier: body.OrderIdentifier,
+          RedirectData: `<html><body><form id="hpp">Pagina alojada de prueba ${body.TransactionIdentifier}</form></body></html>`,
+          SpiToken: token,
+        }, delay);
+      }
+
+      if (req.method === 'POST' && path === '/spi/payment') {
+        const token = typeof body === 'string' ? body : body?.SpiToken;
+        const transaction = transactions.get(tokens.get(token));
+        if (!transaction) return reply(res, 200, declined(null, 'Invalid SpiToken', 'SP2'));
+        transaction.paymentCalls++;
+        if (transaction.state !== 'pending') return reply(res, 200, declined(transaction, 'Token already used', 'SP3'), delay);
+        if (mode === 'decline') {
+          transaction.state = 'declined';
+          return reply(res, 200, declined(transaction, 'Do not honour'), delay);
+        }
+        transaction.state = 'authorized';
+        return reply(res, 200, {
+          TransactionType: 1, Approved: true, AuthorizationCode: '123456', TransactionIdentifier: transaction.id,
+          TotalAmount: mode === 'mismatch' ? transaction.amount + 1 : transaction.amount, CurrencyCode: transaction.currency,
+          RRN: '000000000001', CardBrand: 'Visa', IsoResponseCode: '00', ResponseMessage: 'Transaction is approved',
+          OrderIdentifier: transaction.orderId, RiskManagement: { ThreeDSecure: { AuthenticationStatus: 'Y', Eci: '05' } },
+        }, delay);
+      }
+
+      if (req.method === 'POST' && ['/capture', '/void', '/refund'].includes(path)) {
+        const transaction = transactions.get(body?.TransactionIdentifier);
+        if (!transaction) return reply(res, 200, declined(null, 'Transaction not found', '12'), delay);
+        if (mode === 'decline') return reply(res, 200, declined(transaction, 'Declined by test'), delay);
+        const amount = Number(body.TotalAmount || 0);
+        if (path === '/capture') {
+          if (transaction.state !== 'authorized') return reply(res, 200, declined(transaction, 'Not capturable', '12'), delay);
+          if (!(amount > 0) || amount > transaction.amount + 0.004) return reply(res, 200, declined(transaction, 'Over capture', '13'), delay);
+          transaction.state = 'captured';
+          transaction.captured = amount;
+        } else if (path === '/void') {
+          if (transaction.state !== 'authorized') return reply(res, 200, declined(transaction, 'Not voidable', '12'), delay);
+          transaction.state = 'voided';
+        } else {
+          if (body.Refund !== true || transaction.state !== 'captured') return reply(res, 200, declined(transaction, 'Not refundable', '12'), delay);
+          if (!(amount > 0) || transaction.refunded + amount > transaction.captured + 0.004) return reply(res, 200, declined(transaction, 'Over refund', '13'), delay);
+          transaction.refunded += amount;
+        }
+        return reply(res, 200, {
+          Approved: true, IsoResponseCode: '00', ResponseMessage: 'Transaction is approved',
+          TransactionIdentifier: transaction.id, TotalAmount: amount,
+        }, delay);
+      }
+
+      if (req.method === 'GET' && endpoint === 'transactions') {
+        const transaction = transactions.get(decodeURIComponent(url.pathname.split('/').pop()));
+        if (!transaction) return reply(res, 404, { Errors: [{ Code: '404', Message: 'Not found' }] });
+        return reply(res, 200, {
+          TransactionIdentifier: transaction.id, Approved: ['authorized', 'captured', 'voided'].includes(transaction.state),
+          IsoResponseCode: transaction.state === 'declined' ? '05' : '00', TotalAmount: transaction.amount, TransactionType: 1,
+        });
+      }
+      return reply(res, 404, { Errors: [{ Code: '404', Message: 'Unknown endpoint' }] });
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    url: `http://127.0.0.1:${port}/api`,
+    calls,
+    transactions,
+    once: (endpoint, mode) => queued.set(endpoint, [...(queued.get(endpoint) || []), mode]),
+    tokenFor: (transactionId) => transactions.get(transactionId)?.token,
+    countCalls: (path, predicate = () => true) => calls.filter((call) => call.path === path && predicate(call)).length,
+    close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }),
+  };
+};

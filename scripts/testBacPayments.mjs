@@ -1,0 +1,567 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { initializeApp as initializeAdminApp } from 'firebase-admin/app';
+import { getDatabase as getAdminDatabase } from 'firebase-admin/database';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import { initializeApp, deleteApp } from 'firebase/app';
+import { connectDatabaseEmulator, equalTo, get, getDatabase, orderByChild, query, ref, set } from 'firebase/database';
+import { startFakePowertranz } from './qa/fakePowertranz.mjs';
+
+// BAC card payments (netlify/functions/bac-payment*.mjs) against the Firebase
+// emulator and a local simulated Powertranz (scripts/qa/fakePowertranz.mjs).
+// Nothing here talks to Powertranz or to production. Authentication is stubbed
+// ONLY here.
+const namespace = 'demo-bac-payments';
+process.env.FIREBASE_DATABASE_EMULATOR_HOST = '127.0.0.1:19000';
+process.env.FIREBASE_DATABASE_URL = `https://${namespace}.firebaseio.com`;
+const PTZ_ID = 'fake-merchant-id';
+const PTZ_PASSWORD = 'fake-password-never-stored';
+const fake = await startFakePowertranz({ powerTranzId: PTZ_ID, powerTranzPassword: PTZ_PASSWORD, hangMs: 1500 });
+const BAC_ENV = {
+  BAC_PTZ_ENV: 'staging',
+  BAC_PTZ_BASE_URL: fake.url,
+  BAC_PTZ_ID: PTZ_ID,
+  BAC_PTZ_PASSWORD: PTZ_PASSWORD,
+  BAC_HPP_PAGESET: 'PTZ/sanmartin',
+  BAC_HPP_PAGENAME: 'pagos',
+  BAC_CURRENCY: '558',
+  BAC_TIMEOUT_MS: '600',
+  BAC_RESPONSE_URL: 'https://lab.example/.netlify/functions/bac-payment-response',
+};
+Object.assign(process.env, BAC_ENV);
+const { handler } = await import('../netlify/functions/bac-payment.mjs');
+const { handler: responseHandler } = await import('../netlify/functions/bac-payment-response.mjs');
+const bac = await import('../netlify/functions/_shared/bacPayments.mjs');
+
+const rulesFile = process.env.BAC_RULES_FILE || 'firebase.database.rules.json';
+const rest = async (method, path, body) => {
+  const response = await fetch(`http://127.0.0.1:19000/${path}.json?ns=${namespace}`, {
+    method, headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  assert.ok(response.ok, await response.clone().text());
+  return response.json();
+};
+await rest('PUT', '.settings/rules', JSON.parse(await readFile(rulesFile, 'utf8')));
+
+const customers = ['cust-a', 'cust-b', 'cust-tester'];
+const staff = {
+  'admin-1': { role: 'admin' },
+  'gr-kitchen': { role: 'kitchen' },
+  'gr-operator': { role: 'operator' },
+  'gr-admin': { role: 'branch_admin', branchId: 'granada' },
+  'ma-admin': { role: 'branch_admin', branchId: 'masaya' },
+  'driver-1': { role: 'driver', driverCode: 'D1' },
+};
+const SETTINGS = { enabled: true, marginPercent: 10, maxScheduleDays: 3 };
+await rest('PUT', '', {
+  userRoles: { ...Object.fromEntries(customers.map((uid) => [uid, { role: 'client' }])), ...staff },
+  storeUsers: Object.fromEntries(customers.map((uid) => [uid, { email: `${uid}@example.com` }])),
+  storePaymentSettings: { bac: SETTINGS },
+});
+
+const adminApp = initializeAdminApp({ projectId: namespace, databaseURL: process.env.FIREBASE_DATABASE_URL });
+const adminDb = getAdminDatabase(adminApp);
+const knownUids = new Set([...customers, ...Object.keys(staff)]);
+getAdminAuth(adminApp).verifyIdToken = async (token) => {
+  if (!knownUids.has(token)) throw Object.assign(new Error('Invalid test token'), { code: 'auth/invalid-id-token' });
+  return { uid: token };
+};
+const clientApps = [];
+const clientDb = (uid) => {
+  const app = initializeApp({ projectId: namespace, databaseURL: process.env.FIREBASE_DATABASE_URL }, `client-${uid}-${clientApps.length}`);
+  clientApps.push(app);
+  const db = getDatabase(app);
+  connectDatabaseEmulator(db, '127.0.0.1', 19000, { mockUserToken: { sub: uid, user_id: uid } });
+  return db;
+};
+const denied = async (promise) => {
+  await assert.rejects(promise, (error) => /permission[ _]denied/i.test(`${error?.code || ''} ${error?.message || ''}`));
+};
+
+const val = async (path) => (await adminDb.ref(path).get()).val();
+const paymentOf = (key) => val(`storePayments/bac/${key}`);
+const call = async (token, body, { method = 'POST' } = {}) => {
+  const response = await handler({
+    httpMethod: method,
+    headers: { origin: 'capacitor://localhost', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  return { status: response.statusCode, body: response.body ? JSON.parse(response.body) : null, headers: response.headers };
+};
+const postResponse = (fields) => responseHandler({
+  httpMethod: 'POST',
+  headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams(fields).toString(),
+});
+const hpp = async (orderKey, { status = 'Y', iso = '3D0', token, transactionId } = {}) => {
+  const payment = await paymentOf(orderKey);
+  const txId = transactionId || payment.transactionId;
+  const spiToken = token ?? fake.tokenFor(txId);
+  return postResponse({
+    SpiToken: spiToken,
+    Response: JSON.stringify({
+      IsoResponseCode: iso, TransactionIdentifier: txId, OrderIdentifier: orderKey, SpiToken: spiToken,
+      RiskManagement: { ThreeDSecure: { AuthenticationStatus: status, Eci: '05' } },
+    }),
+  });
+};
+
+let orderSeq = 0;
+const baseOrder = (uid) => ({
+  canal: 'tienda_virtual', storeUserKey: uid, cliente: 'Ana María Pérez', telefono: '8888-0000',
+  metodoPago: 'TARJETA EN LINEA BAC', estado: 'Pendiente', storeBranchId: 'granada', fecha: '2026-12-20', id: orderSeq,
+  items: [
+    { codigo: '00010', nombre: 'Lomo', unidad: 'lb', cantidad: 2, precioUnitario: 250, subtotal: 500 },
+    { codigo: '00020', nombre: 'Salsa', unidad: 'unidad', cantidad: 1, precioUnitario: 100, subtotal: 100 },
+    { codigo: '00052', nombre: 'T-Bone premio', unidad: 'lb', cantidad: 1, precioUnitario: 0, subtotal: 0, sourceType: 'reward' },
+    { codigo: '00171', nombre: 'Servicio a domicilio', unidad: 'unidad', cantidad: 1, precioUnitario: 50, subtotal: 50, sourceType: 'delivery' },
+  ],
+  deliveryFee: 50, total: 650, totalAproximado: true,
+});
+const newOrder = async (uid = 'cust-a', overrides = {}) => {
+  orderSeq++;
+  const key = `2026-12-20-GR-${String(orderSeq).padStart(4, '0')}`;
+  await adminDb.ref(`orders/${key}`).set({ ...baseOrder(uid), ...overrides });
+  return key;
+};
+const start = async (uid, key) => {
+  const result = await call(uid, { action: 'start', orderKey: key });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  return result;
+};
+const authorized = async (uid = 'cust-a', overrides = {}) => {
+  const key = await newOrder(uid, overrides);
+  await start(uid, key);
+  const page = await hpp(key);
+  assert.match(page.body, /Tarjeta autorizada/);
+  assert.equal((await paymentOf(key)).status, 'authorized');
+  return key;
+};
+const weigh = (key, { total = 640, sicar = 'linked', estado = 'Preparado' } = {}) =>
+  adminDb.ref(`orders/${key}`).update({
+    estado, total, totalAproximado: false, totalActualizadoAt: new Date(Date.now() + 1000).toISOString(), sicarQuote: { status: sicar },
+  });
+const fakeTx = async (key) => fake.transactions.get((await paymentOf(key)).transactionId);
+
+let checks = 0;
+const test = async (name, fn) => { await fn(); checks++; console.log(`PASS ${name}`); };
+
+try {
+  await test('requests need POST, a session, JSON and a known action', async () => {
+    const options = await call('cust-a', '', { method: 'OPTIONS' });
+    assert.equal(options.status, 204);
+    assert.equal(options.headers['Access-Control-Allow-Origin'], 'capacitor://localhost');
+    assert.equal((await call('cust-a', { action: 'config' }, { method: 'GET' })).status, 405);
+    assert.equal((await call('', { action: 'config' })).status, 401);
+    assert.equal((await call('stranger', { action: 'config' })).status, 401);
+    assert.equal((await call('cust-a', '{not json')).status, 400);
+    assert.equal((await call('cust-a', { action: 'steal' })).status, 400);
+    const config = await call('cust-a', { action: 'config' });
+    assert.deepEqual(config.body, { available: true, marginPercent: 10, maxScheduleDays: 3 });
+  });
+
+  await test('switched off, only the test accounts see BAC', async () => {
+    await adminDb.ref('storePaymentSettings/bac').set({ ...SETTINGS, enabled: false, testers: { 'cust-tester': true } });
+    assert.equal((await call('cust-a', { action: 'config' })).body.available, false);
+    assert.equal((await call('cust-tester', { action: 'config' })).body.available, true);
+    const key = await newOrder('cust-a');
+    const refused = await call('cust-a', { action: 'start', orderKey: key });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body.code, 'BAC_DISABLED');
+    const testerKey = await newOrder('cust-tester');
+    await start('cust-tester', testerKey);
+    await adminDb.ref('storePaymentSettings/bac').set(SETTINGS);
+  });
+
+  await test('start reserves the total plus 10% of weighed products only, on the hosted page', async () => {
+    const key = await newOrder('cust-a');
+    const result = await start('cust-a', key);
+    assert.equal(result.body.estimatedTotal, 650);
+    assert.equal(result.body.marginAmount, 50);
+    assert.equal(result.body.reservedAmount, 700);
+    assert.match(result.body.redirectData, /Pagina alojada de prueba/);
+    const sent = fake.calls.filter((entry) => entry.path === '/spi/auth').pop();
+    assert.equal(sent.headers['powertranz-powertranzid'], PTZ_ID);
+    assert.equal(sent.headers['powertranz-powertranzpassword'], PTZ_PASSWORD);
+    assert.equal(sent.body.TotalAmount, 700);
+    assert.equal(sent.body.CurrencyCode, '558');
+    assert.equal(sent.body.ThreeDSecure, true);
+    assert.equal(sent.body.OrderIdentifier, key);
+    assert.equal(sent.body.Source, undefined);
+    assert.deepEqual(sent.body.ExtendedData.HostedPage, { PageSet: 'PTZ/sanmartin', PageName: 'pagos' });
+    assert.equal(sent.body.ExtendedData.MerchantResponseUrl, BAC_ENV.BAC_RESPONSE_URL);
+    assert.deepEqual(
+      [sent.body.BillingAddress.FirstName, sent.body.BillingAddress.LastName, sent.body.BillingAddress.EmailAddress],
+      ['Ana', 'María Pérez', 'cust-a@example.com'],
+    );
+    const stored = await paymentOf(key);
+    assert.equal(stored.status, 'awaiting_card');
+    assert.equal(stored.storeBranchId, 'granada');
+    assert.equal(stored.storeUserKey, 'cust-a');
+    assert.ok(stored.spiTokenHash);
+    const dump = JSON.stringify(stored);
+    assert.ok(!dump.includes(PTZ_PASSWORD) && !dump.includes(fake.tokenFor(stored.transactionId)));
+  });
+
+  await test('start refuses other customers, other payment methods, closed orders and far dates', async () => {
+    const key = await newOrder('cust-a');
+    assert.equal((await call('cust-b', { action: 'start', orderKey: key })).status, 404);
+    assert.equal((await call('cust-a', { action: 'start', orderKey: 'a/b' })).status, 400);
+    for (const metodoPago of ['POS BAC', 'LINK DE PAGO', 'TARJETA', 'EFECTIVO']) {
+      const other = await newOrder('cust-a', { metodoPago });
+      const result = await call('cust-a', { action: 'start', orderKey: other });
+      assert.equal(result.body.code, 'NOT_BAC_ORDER', metodoPago);
+    }
+    const cancelled = await newOrder('cust-a', { estado: 'Cancelado' });
+    assert.equal((await call('cust-a', { action: 'start', orderKey: cancelled })).body.code, 'ORDER_NOT_PAYABLE');
+    const far = await newOrder('cust-a', { scheduledDeliveryDate: bac.managuaDate(Date.now() + 4 * 86_400_000) });
+    assert.equal((await call('cust-a', { action: 'start', orderKey: far })).body.code, 'SCHEDULE_TOO_FAR');
+    const inThree = await newOrder('cust-a', { scheduledDeliveryDate: bac.managuaDate(Date.now() + 3 * 86_400_000) });
+    await start('cust-a', inThree);
+  });
+
+  await test('the margin comes from AdminTV settings', async () => {
+    await adminDb.ref('storePaymentSettings/bac/marginPercent').set(15);
+    const key = await newOrder('cust-a');
+    assert.equal((await start('cust-a', key)).body.reservedAmount, 725);
+    await adminDb.ref('storePaymentSettings/bac/marginPercent').set(10);
+  });
+
+  await test('approved 3DS (Y): authorized once, 4 days to capture, a repeated post does nothing', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    const { transactionId } = await paymentOf(key);
+    const token = fake.tokenFor(transactionId);
+    const page = await hpp(key);
+    assert.equal(page.statusCode, 200);
+    assert.match(page.body, /Tarjeta autorizada/);
+    assert.match(page.body, /C\$700\.00/);
+    assert.match(page.body, /"outcome":"authorized"/);
+    assert.match(page.headers['Content-Security-Policy'], /frame-ancestors 'self' https:\/\/tienda\.sanmartinsr\.com capacitor:\/\/localhost/);
+    const stored = await paymentOf(key);
+    assert.equal(stored.status, 'authorized');
+    assert.equal(stored.captureDeadline - stored.authorizedAt, 96 * 3_600_000);
+    assert.equal(stored.authorizationCode, '123456');
+    assert.equal(stored.cardBrand, 'Visa');
+    assert.equal(stored.threeDs.status, 'Y');
+    assert.equal(stored.spiTokenHash, undefined);
+    assert.equal(fake.transactions.get(transactionId).paymentCalls, 1);
+    const again = await hpp(key, { token });
+    assert.match(again.body, /Tarjeta autorizada/);
+    assert.equal(fake.transactions.get(transactionId).paymentCalls, 1);
+  });
+
+  await test('attempted 3DS (A) is authorized too', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    assert.match((await hpp(key, { status: 'A' })).body, /Tarjeta autorizada/);
+    assert.equal((await paymentOf(key)).status, 'authorized');
+  });
+
+  await test('3DS N, R, U and cards without 3DS are not completed; the customer can try again', async () => {
+    const cases = [
+      [{ status: 'N' }, '3DS_FAILED', /Tu banco no confirmó la tarjeta/],
+      [{ status: 'R' }, '3DS_FAILED', /Tu banco no confirmó la tarjeta/],
+      [{ status: 'U' }, '3DS_UNAVAILABLE', /no pudo verificar la tarjeta/],
+      [{ iso: '3D1', status: '' }, 'CARD_NOT_3DS', /no tiene la verificación de seguridad/],
+      [{ iso: '3D3', status: '' }, '3DS_ERROR', /No se completó la verificación/],
+    ];
+    for (const [post, reason, copy] of cases) {
+      const key = await newOrder('cust-a');
+      await start('cust-a', key);
+      const { transactionId } = await paymentOf(key);
+      const page = await hpp(key, post);
+      assert.match(page.body, copy, reason);
+      const stored = await paymentOf(key);
+      assert.equal(stored.status, 'declined');
+      assert.equal(stored.declineReason, reason);
+      assert.equal(fake.transactions.get(transactionId).paymentCalls, 0);
+    }
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    await hpp(key, { status: 'N' });
+    await start('cust-a', key);
+    const second = await paymentOf(key);
+    assert.equal(second.starts, 2);
+    assert.match((await hpp(key)).body, /Tarjeta autorizada/);
+  });
+
+  await test('forged, old or broken posts never complete a payment', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    const first = await paymentOf(key);
+    assert.match((await hpp(key, { token: 'spi_forged' })).body, /ya no está activo/);
+    await start('cust-a', key);
+    const second = await paymentOf(key);
+    assert.notEqual(second.transactionId, first.transactionId);
+    assert.match((await hpp(key, { transactionId: first.transactionId })).body, /ya no está activo/);
+    assert.equal(fake.transactions.get(first.transactionId).paymentCalls, 0);
+    assert.match((await postResponse({ SpiToken: 'x', Response: '{"OrderIdentifier":"nope","TransactionIdentifier":"t"}' })).body, /ya no está activo/);
+    assert.match((await postResponse({ SpiToken: 'x', Response: 'not json' })).body, /ya no está activo/);
+    assert.match((await responseHandler({ httpMethod: 'GET', headers: {} })).body, /ya no está activo/);
+    assert.equal((await paymentOf(key)).status, 'awaiting_card');
+  });
+
+  await test('a card the bank declines can be tried again; five tries per order at most', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    fake.once('spi/payment', 'decline');
+    assert.match((await hpp(key)).body, /Tu banco no aprobó el pago/);
+    const stored = await paymentOf(key);
+    assert.equal(stored.status, 'declined');
+    assert.equal(stored.declineReason, 'ISSUER_DECLINED');
+    assert.equal(stored.lastError.code, '05');
+    for (let attempt = 2; attempt <= 5; attempt++) await start('cust-a', key);
+    const sixth = await call('cust-a', { action: 'start', orderKey: key });
+    assert.equal(sixth.status, 429);
+  });
+
+  await test('an approval for another amount goes to review instead of authorizing', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    fake.once('spi/payment', 'mismatch');
+    assert.match((await hpp(key)).body, /Estamos confirmando tu pago/);
+    assert.equal((await paymentOf(key)).status, 'needs_review');
+    assert.equal((await call('cust-a', { action: 'start', orderKey: key })).body.code, 'PAYMENT_EXISTS');
+  });
+
+  await test('no answer from Powertranz: the payment waits for verification and an admin settles it', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    fake.once('spi/payment', 'hang');
+    assert.match((await hpp(key)).body, /Estamos confirmando tu pago/);
+    let stored = await paymentOf(key);
+    assert.equal(stored.status, 'verifying');
+    assert.equal(stored.pendingOperation, 'authorize');
+    assert.equal(stored.attention.code, 'VERIFY_AUTHORIZATION');
+    assert.equal((await call('cust-a', { action: 'start', orderKey: key })).body.code, 'PAYMENT_EXISTS');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const lookup = await call('gr-kitchen', { action: 'verify', orderKey: key });
+    assert.equal(lookup.status, 200, JSON.stringify(lookup.body));
+    assert.equal(lookup.body.lookup.approved, true);
+    assert.equal((await call('gr-kitchen', { action: 'resolve', orderKey: key, status: 'authorized', note: 'Visto en portal' })).status, 403);
+    assert.equal((await call('admin-1', { action: 'resolve', orderKey: key, status: 'authorized' })).status, 400);
+    assert.equal((await call('admin-1', { action: 'resolve', orderKey: key, status: 'captured', note: 'Visto en portal' })).body.code, 'INVALID_STATUS');
+    const resolved = await call('admin-1', { action: 'resolve', orderKey: key, status: 'authorized', note: 'Aprobada en el portal' });
+    assert.equal(resolved.status, 200, JSON.stringify(resolved.body));
+    stored = await paymentOf(key);
+    assert.equal(stored.status, 'authorized');
+    assert.ok(stored.captureDeadline > Date.now());
+    assert.ok(Object.values(stored.history).some((entry) => entry.event === 'resolved' && entry.by === 'admin-1'));
+  });
+
+  await test('capture waits for the weighed total and SICAR, then charges only the final total', async () => {
+    const key = await authorized();
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: key })).body.reason, 'NOT_PREPARED');
+    await weigh(key, { total: 640, sicar: 'pending' });
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: key })).body.reason, 'SICAR_PENDING');
+    await adminDb.ref(`orders/${key}/sicarQuote/status`).set('linked');
+    const captured = await call('gr-kitchen', { action: 'capture', orderKey: key });
+    assert.deepEqual(captured.body, { outcome: 'captured', capturedAmount: 640 });
+    const stored = await paymentOf(key);
+    assert.equal(stored.status, 'captured');
+    assert.equal(stored.capturedAmount, 640);
+    assert.equal(stored.releasedAmount, 60);
+    assert.equal(stored.capturedBy, 'gr-kitchen');
+    const tx = await fakeTx(key);
+    assert.equal(tx.state, 'captured');
+    assert.equal(tx.captured, 640);
+    const before = fake.countCalls('/capture');
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: key })).body.outcome, 'captured');
+    assert.equal(fake.countCalls('/capture'), before);
+  });
+
+  await test('a final total written by the customer before paying is not used to charge', async () => {
+    const key = await authorized('cust-a', { totalAproximado: false, totalActualizadoAt: new Date(Date.now() - 60_000).toISOString() });
+    await adminDb.ref(`orders/${key}/estado`).set('Preparado');
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: key })).body.reason, 'TOTAL_NOT_FINAL');
+    await bac.sweepBacPayments({ database: adminDb, config: bac.getBacConfig() });
+    assert.equal((await paymentOf(key)).status, 'authorized');
+    assert.equal((await fakeTx(key)).state, 'authorized');
+  });
+
+  await test('a weighed total above the reserve is not charged and is flagged', async () => {
+    const key = await authorized();
+    await weigh(key, { total: 720 });
+    const result = await call('gr-kitchen', { action: 'capture', orderKey: key });
+    assert.equal(result.body.reason, 'OVER_LIMIT');
+    const stored = await paymentOf(key);
+    assert.equal(stored.status, 'authorized');
+    assert.deepEqual([stored.attention.code, stored.attention.total], ['OVER_LIMIT', 720]);
+    assert.equal((await fakeTx(key)).state, 'authorized');
+  });
+
+  await test('only staff of the order branch can capture; customers see a short view', async () => {
+    const key = await authorized();
+    await weigh(key);
+    for (const uid of ['cust-a', 'driver-1', 'ma-admin']) {
+      assert.equal((await call(uid, { action: 'capture', orderKey: key })).status, 403, uid);
+    }
+    const own = await call('cust-a', { action: 'status', orderKey: key });
+    assert.equal(own.body.payment.status, 'authorized');
+    assert.equal(own.body.payment.transactionId, undefined);
+    assert.equal((await call('cust-b', { action: 'status', orderKey: key })).status, 404);
+    const staffView = await call('gr-operator', { action: 'status', orderKey: key });
+    assert.ok(staffView.body.payment.transactionId);
+    assert.equal((await call('gr-admin', { action: 'capture', orderKey: key })).body.outcome, 'captured');
+  });
+
+  await test('three capture requests at once charge once', async () => {
+    const key = await authorized();
+    await weigh(key);
+    const results = await Promise.all(['gr-kitchen', 'gr-operator', 'gr-admin'].map((uid) => call(uid, { action: 'capture', orderKey: key })));
+    const { transactionId } = await paymentOf(key);
+    assert.equal(fake.countCalls('/capture', (entry) => entry.body?.TransactionIdentifier === transactionId), 1);
+    assert.ok(results.some((result) => result.body.outcome === 'captured'));
+    assert.ok(results.every((result) => result.status === 200 || result.body.code === 'PAYMENT_BUSY'));
+    assert.equal((await paymentOf(key)).status, 'captured');
+  });
+
+  await test('a capture without answer waits for an admin; a declined capture keeps the reserve', async () => {
+    const key = await authorized();
+    await weigh(key);
+    fake.once('capture', 'hang');
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: key })).body.outcome, 'verifying');
+    let stored = await paymentOf(key);
+    assert.deepEqual([stored.status, stored.pendingOperation, stored.attention.code], ['verifying', 'capture', 'VERIFY_CAPTURE']);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await call('admin-1', { action: 'resolve', orderKey: key, status: 'captured', note: 'Captura de 640 en el portal' });
+    stored = await paymentOf(key);
+    assert.deepEqual([stored.status, stored.capturedAmount, stored.releasedAmount], ['captured', 640, 60]);
+
+    const other = await authorized();
+    await weigh(other);
+    fake.once('capture', 'decline');
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: other })).body.reason, 'CAPTURE_DECLINED');
+    stored = await paymentOf(other);
+    assert.deepEqual([stored.status, stored.captureAttempts], ['authorized', 1]);
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: other })).body.outcome, 'captured');
+  });
+
+  await test('cancelled before the charge: staff release everything; admins can release with a reason', async () => {
+    const key = await authorized();
+    assert.equal((await call('gr-kitchen', { action: 'void', orderKey: key })).body.reason, 'ORDER_NOT_CANCELLED');
+    await adminDb.ref(`orders/${key}/estado`).set('Cancelado');
+    assert.equal((await call('gr-kitchen', { action: 'void', orderKey: key })).body.outcome, 'voided');
+    const stored = await paymentOf(key);
+    assert.deepEqual([stored.status, stored.releasedAmount, stored.voidedBy], ['voided', 700, 'gr-kitchen']);
+    assert.equal((await fakeTx(key)).state, 'voided');
+
+    const other = await authorized();
+    assert.equal((await call('admin-1', { action: 'void', orderKey: other, force: true })).status, 400);
+    const forced = await call('admin-1', { action: 'void', orderKey: other, force: true, reason: 'Cliente pagara en efectivo' });
+    assert.equal(forced.body.outcome, 'voided');
+    assert.equal((await call('gr-kitchen', { action: 'void', orderKey: await authorized(), force: true, reason: 'Intento de cocina' })).body.reason, 'ORDER_NOT_CANCELLED');
+  });
+
+  await test('refunds after the charge: admins only, with a reason, never more than charged', async () => {
+    const key = await authorized();
+    await weigh(key);
+    await call('gr-kitchen', { action: 'capture', orderKey: key });
+    assert.equal((await call('gr-kitchen', { action: 'refund', orderKey: key, reason: 'Faltó un producto' })).status, 403);
+    assert.equal((await call('admin-1', { action: 'refund', orderKey: key })).body.code, 'REASON_REQUIRED');
+    assert.equal((await call('admin-1', { action: 'refund', orderKey: key, reason: 'Faltó un producto', amount: 1000 })).body.code, 'INVALID_AMOUNT');
+    const partial = await call('admin-1', { action: 'refund', orderKey: key, reason: 'Faltó un producto', amount: 100 });
+    assert.deepEqual(partial.body, { outcome: 'partially_refunded', refundedAmount: 100 });
+    assert.equal((await paymentOf(key)).status, 'captured');
+    const rest = await call('admin-1', { action: 'refund', orderKey: key, reason: 'Pedido devuelto completo' });
+    assert.deepEqual(rest.body, { outcome: 'refunded', refundedAmount: 640 });
+    assert.equal((await paymentOf(key)).status, 'refunded');
+    assert.equal((await fakeTx(key)).refunded, 640);
+  });
+
+  await test('the sweep captures, releases, expires abandoned pages and flags what needs a person', async () => {
+    const cancelled = await authorized();
+    await adminDb.ref(`orders/${cancelled}/estado`).set('Cancelado');
+    const ready = await authorized();
+    await weigh(ready);
+    const slow = await authorized();
+    const abandoned = await newOrder('cust-b');
+    await start('cust-b', abandoned);
+    const stuck = await newOrder('cust-b');
+    await start('cust-b', stuck);
+    await adminDb.ref(`storePayments/bac/${stuck}`).update({ status: 'completing' });
+
+    const config = bac.getBacConfig();
+    await bac.sweepBacPayments({ database: adminDb, config, now: Date.now() + 73 * 3_600_000 });
+    assert.equal((await paymentOf(cancelled)).status, 'voided');
+    assert.deepEqual([(await paymentOf(ready)).status, (await paymentOf(ready)).capturedAmount], ['captured', 640]);
+    assert.deepEqual([(await paymentOf(slow)).status, (await paymentOf(slow)).attention.code], ['authorized', 'CAPTURE_DUE_SOON']);
+    assert.equal((await paymentOf(abandoned)).status, 'expired');
+    assert.deepEqual([(await paymentOf(stuck)).status, (await paymentOf(stuck)).pendingOperation], ['verifying', 'authorize']);
+    await start('cust-b', abandoned);
+
+    const late = await authorized();
+    await weigh(late);
+    await bac.sweepBacPayments({ database: adminDb, config, now: Date.now() + 97 * 3_600_000 });
+    const expired = await paymentOf(late);
+    assert.deepEqual([expired.status, expired.attention.code], ['authorized', 'AUTHORIZATION_EXPIRED']);
+    assert.equal((await fakeTx(late)).state, 'authorized');
+  });
+
+  await test('rules: payments are read-only, visible to the order owner and the branch staff', async () => {
+    const key = await authorized();
+    const own = clientDb('cust-a');
+    assert.equal((await get(ref(own, `storePayments/bac/${key}/status`))).val(), 'authorized');
+    await denied(get(ref(clientDb('cust-b'), `storePayments/bac/${key}`)));
+    await denied(set(ref(own, `storePayments/bac/${key}/status`), 'captured'));
+    await denied(set(ref(own, 'storePayments/bac/fake-order'), { status: 'captured' }));
+    await denied(get(ref(own, 'storePayments/bac')));
+    const kitchen = clientDb('gr-kitchen');
+    assert.ok((await get(query(ref(kitchen, 'storePayments/bac'), orderByChild('storeBranchId'), equalTo('granada')))).exists());
+    await denied(get(query(ref(kitchen, 'storePayments/bac'), orderByChild('storeBranchId'), equalTo('masaya'))));
+    await denied(get(ref(clientDb('ma-admin'), `storePayments/bac/${key}`)));
+    assert.equal((await get(ref(clientDb('gr-admin'), `storePayments/bac/${key}/status`))).val(), 'authorized');
+    await denied(set(ref(kitchen, `storePayments/bac/${key}/status`), 'voided'));
+  });
+
+  await test('rules: only admins change the BAC settings, within limits', async () => {
+    const adminClient = clientDb('admin-1');
+    const valid = { enabled: false, marginPercent: 12, maxScheduleDays: 2, testers: { 'cust-tester': true }, updatedAt: Date.now(), updatedBy: 'admin-1' };
+    await set(ref(adminClient, 'storePaymentSettings/bac'), valid);
+    await denied(set(ref(adminClient, 'storePaymentSettings/bac'), { ...valid, marginPercent: 40 }));
+    await denied(set(ref(adminClient, 'storePaymentSettings/bac'), { ...valid, maxScheduleDays: 5 }));
+    await denied(set(ref(adminClient, 'storePaymentSettings/bac'), { ...valid, captureNow: true }));
+    await denied(set(ref(adminClient, 'storePaymentSettings/bac'), { ...valid, updatedBy: 'gr-kitchen' }));
+    await denied(set(ref(clientDb('cust-a'), 'storePaymentSettings/bac'), valid));
+    await denied(set(ref(clientDb('gr-admin'), 'storePaymentSettings/bac'), valid));
+    await denied(get(ref(clientDb('cust-a'), 'storePaymentSettings/bac')));
+    await adminDb.ref('storePaymentSettings/bac').set(SETTINGS);
+  });
+
+  await test('configuration: only the local simulator may replace the Powertranz address; missing keys stay private', async () => {
+    assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_PTZ_BASE_URL: 'http://evil.example/api' }), /solo se permite para pruebas locales/);
+    assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_HPP_PAGESET: 'sanmartin' }), /PTZ\//);
+    assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_PTZ_ENV: 'live' }), /staging o production/);
+    const production = bac.getBacConfig({ ...BAC_ENV, BAC_PTZ_ENV: 'production', BAC_PTZ_BASE_URL: '' });
+    assert.equal(production.baseUrl, 'https://gateway.ptranz.com/api');
+    assert.equal(bac.getBacConfig({ ...BAC_ENV, BAC_PTZ_BASE_URL: '' }).baseUrl, 'https://staging.ptranz.com/api');
+    delete process.env.BAC_PTZ_ID;
+    try {
+      const key = await newOrder('cust-a');
+      const result = await call('cust-a', { action: 'start', orderKey: key });
+      assert.equal(result.status, 503);
+      assert.equal(result.body.error, 'El pago con tarjeta BAC no esta disponible.');
+      assert.ok(!JSON.stringify(result.body).includes('BAC_PTZ_ID'));
+      assert.equal((await call('cust-a', { action: 'config' })).body.available, false);
+    } finally {
+      process.env.BAC_PTZ_ID = PTZ_ID;
+    }
+  });
+
+  await test('no password or SPI token is ever stored', async () => {
+    const dump = JSON.stringify(await val('storePayments'));
+    assert.ok(!dump.includes(PTZ_PASSWORD));
+    assert.ok(!/spi_[0-9a-f]{24}/.test(dump));
+  });
+
+  console.log(`BAC payments (emulator + simulated Powertranz, ${rulesFile}): ${checks} scenarios passed.`);
+} catch (error) {
+  console.error(`FAIL after ${checks} scenarios:`, error);
+  process.exitCode = 1;
+} finally {
+  await Promise.all(clientApps.map((app) => deleteApp(app)));
+  await fake.close();
+  process.exit(process.exitCode || 0);
+}
