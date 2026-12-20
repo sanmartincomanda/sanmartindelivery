@@ -1,0 +1,219 @@
+# Pasarela BAC (Powertranz): plan por pasos
+
+Plan para cobrar con tarjeta en la tienda (web, Android y iPhone) usando la
+pasarela de BAC Credomatic, que procesa Powertranz. BAC se suma a los métodos
+actuales: Poket, tarjeta con POS al entregar y efectivo siguen igual.
+
+Estado: plan. Nada programado ni publicado. Todo lo que se construya nace apagado.
+
+## Cómo va a funcionar
+
+**Cliente**
+
+1. Elige **Tarjeta en línea (BAC)** al pagar. Solo aparece para entregas de hoy a
+   3 días.
+2. Ve cuánto se aparta: "Reservaremos hasta C$1,100 por posibles variaciones de
+   peso. Cobraremos solo el total final de tu pedido. Lo que no se use se libera
+   según los tiempos de tu banco."
+3. Escribe la tarjeta en la página segura de Powertranz, dentro de la tienda, y
+   pasa la verificación de su banco (3D Secure). La tienda nunca ve ni guarda el
+   número de la tarjeta.
+4. Vuelve a la tienda con "Tarjeta autorizada" o "No se pudo autorizar", y puede
+   intentar de nuevo o cambiar el método de pago.
+
+**Operación**
+
+1. El pedido pasa a preparación solo con la tarjeta autorizada. Comanda muestra
+   "Fondos reservados", no "Pagado".
+2. Cocina pesa. Si el total final pasa de lo reservado, Comanda no lo deja
+   guardar: hay que ajustar el pedido para no pasarse.
+3. Al quedar preparado con el total final, se cobra solo ese total y Powertranz
+   libera el resto. Comanda muestra "Cobrado C$1,040".
+4. Si se cancela antes del cobro, se libera todo. Si se cancela después, se
+   devuelve con un reembolso, que solo puede hacer un administrador.
+
+## Decisiones tomadas
+
+| Tema | Decisión |
+|---|---|
+| BAC y Poket | Van juntos. |
+| Forma de cobro | Preautorizar al pedir, cobrar el total final después de pesar (Auth + Capture). No se usa venta directa. |
+| Margen | 10% sobre los productos por peso. El domicilio y los productos de precio fijo no llevan margen. Se cambia desde AdminTV. |
+| Si el pesaje pasa de lo reservado | Cocina no se pasa: no se guarda un total mayor. |
+| Pedidos programados | BAC solo para entregas de hoy a 3 días. |
+| Cuándo se cobra | Automático al quedar preparado con el total final. |
+| Verificación del banco | Y o A: sigue. N o R: no se cobra. U: se bloquea hasta acordarlo con BAC. |
+| Guardar tarjetas | Queda para una segunda etapa. |
+
+## Lo que ya confirmaron Powertranz y BAC
+
+- La cuenta permite SPI + página alojada + 3D Secure con Auth y después Capture.
+- Visa y Mastercard con 3DS versión 2. American Express con SafeKey.
+- Se autoriza el monto con el margen incluido. Se captura el total final, nunca
+  más de lo autorizado. Lo que sobra lo libera la pasarela sola.
+- No hay autorización adicional: si hiciera falta más, es una transacción nueva.
+- Plazo para capturar: 4 días desde la autorización.
+- El sobrante vuelve según el banco del cliente: tarjetas BAC a más tardar al
+  final del día; otros bancos, de inmediato a 5 días.
+- Para saber cómo quedó una transacción, sin repetirla:
+  `GET /Api/Transactions/<TransactionIdentifier>`.
+- Pruebas: staging en `https://staging.ptranz.com/api/spi/<Endpoint>`, solo con
+  las tarjetas de prueba de Powertranz, aprobadas y denegadas de cada marca y
+  moneda.
+- Producción: Powertranz da acceso después de aprobar las pruebas. Las pruebas en
+  producción van de lunes a viernes, de 8:30 a 5:30 hora del Atlántico (6:30 am a
+  3:30 pm de Managua en esta época). Después Powertranz pide el visto bueno a
+  BAC. No hay pasos a producción viernes, fines de semana ni feriados de Bermuda.
+
+## Los pasos
+
+Cada paso dice quién lo hace y cuándo está listo.
+
+### Paso 1. Cerrar las dudas con BAC y Powertranz
+**Quién:** vos, con el correo preparado.
+**Falta saber:**
+- qué significa la tolerancia del 20% que mencionó BAC;
+- la moneda;
+- si es una cuenta o tres;
+- qué hacer cuando el banco responde U;
+- si tenemos Kount (antifraude);
+- si hay que registrar la dirección de respuesta;
+- la lista de casos de certificación.
+
+**Listo cuando:** tengamos las respuestas por escrito.
+
+### Paso 2. Portal y página alojada
+**Quién:** vos.
+1. Entrar al portal con el correo de `support@powertranz.bm` (revisar spam).
+2. Crear la página alojada: Admin › Hosted Payment Page › buscar el comercio ›
+   Create Hosted Payment Page › Page Template: Email › Create › Action › Editor ›
+   nombre y color › Save. El correo del cliente debe quedar obligatorio.
+3. Mandarme el `PageSet` (empieza con `PTZ/`) y el `PageName`. No son secretos.
+
+Las credenciales de pruebas que te llegaron por correo seguro se quedan con vos
+hasta el paso 7. No van en el chat.
+**Listo cuando:** la página exista y yo tenga `PageSet` y `PageName`.
+
+### Paso 3. Laboratorio aparte
+**Quién:** vos configurás, yo preparo el código.
+Un sitio de pruebas que no toca la tienda real: no manda pedidos a cocina ni a
+SICAR, no mueve inventario, no da puntos y no avisa a clientes.
+- **Vos:**
+  - crear un proyecto de Firebase solo para pruebas;
+  - en Netlify, activar una publicación aparte para la rama del laboratorio, con
+    sus propias variables, separadas de las de producción.
+- **Yo:** hacer que la tienda pueda usar ese Firebase de pruebas sin cambiar nada
+  para la tienda real, que sigue usando el suyo.
+
+**Listo cuando:** el laboratorio abra con datos de prueba y la tienda real siga
+igual.
+
+### Paso 4. Servidor de pagos con un Powertranz simulado
+**Quién:** yo.
+- **Funciones del servidor:**
+  - iniciar la reserva;
+  - recibir la respuesta del banco;
+  - cobrar, liberar y reembolsar;
+  - consultar el estado;
+  - un repaso automático cada 15 minutos que cobra lo pendiente, libera lo
+    cancelado y avisa lo que pasa de 72 horas sin cobrar.
+- **Seguridad:**
+  - el monto lo calcula el servidor con lo guardado en el pedido, nunca con lo
+    que mande el teléfono;
+  - un candado por pedido evita cobros dobles;
+  - si se corta la conexión, se consulta el estado antes de reintentar.
+- **Datos:**
+  - el estado del pago va en un lugar donde solo escribe el servidor;
+  - nunca se guarda número de tarjeta ni CVV;
+  - las claves de Powertranz solo viven en Netlify.
+- **Pruebas automáticas:**
+  - autorizada y rechazada;
+  - 3DS Y, A, N, R y U;
+  - respuesta duplicada y doble toque;
+  - corte de red;
+  - cobro menor, igual y mayor a lo reservado;
+  - cancelación antes y después del cobro;
+  - vencimiento;
+  - pedido de otro cliente;
+  - entrega a más de 3 días.
+
+**Listo cuando:** pasen todas.
+
+### Paso 5. Tienda: web, Android y iPhone
+**Quién:** yo.
+- La opción de pago y el aviso con el máximo a reservar.
+- La página de Powertranz dentro de la tienda y el regreso.
+- Reintentar o cambiar de método.
+- Si no se autoriza en 30 minutos, el pedido se cancela solo y devuelve puntos y
+  cupón.
+- Retener el aviso a cocina, la cotización de SICAR y los mensajes mientras la
+  tarjeta no esté autorizada.
+- Revisar que la verificación del banco funcione dentro de las apps.
+
+**Listo cuando:** pasen las pruebas y las capturas en computadora y teléfono.
+
+### Paso 6. Comanda y AdminTV
+**Quién:** yo.
+- **Comanda:**
+  - marca de pago: esperando tarjeta, fondos reservados, cobrado, liberado o
+    rechazado;
+  - el freno del total;
+  - el cobro automático;
+  - la liberación al cancelar;
+  - el reembolso, solo para administradores.
+- **AdminTV:**
+  - el margen, en 10%;
+  - el interruptor de BAC, apagado;
+  - una lista de cuentas de prueba que pueden ver BAC antes de encenderlo para
+    todos.
+
+**Listo cuando:** pasen las pruebas y la comparación visual muestre que nada más
+cambió.
+
+### Paso 7. Pruebas reales en staging de Powertranz
+**Quién:** vos ponés las credenciales de pruebas en las variables del laboratorio,
+y yo corro las pruebas.
+- **Casos:**
+  - aprobadas y denegadas de Visa, Mastercard y Amex, en cada moneda;
+  - verificación con desafío;
+  - cobro parcial;
+  - liberación;
+  - reembolso;
+  - consulta de estado.
+- **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en
+  su portal.
+
+**Listo cuando:** Powertranz apruebe las pruebas.
+
+### Paso 8. Reglas de Firebase
+**Quién:** yo preparo las reglas, vos las publicás.
+- Permisos del nuevo lugar del estado de pago.
+- Corrección de un hallazgo: hoy un cliente puede crear un pedido que diga
+  "Pagado con Poket", porque las reglas no le impiden escribir ese dato.
+
+**Listo cuando:** las reglas estén publicadas y verificadas.
+
+### Paso 9. Publicar apagado
+**Quién:** yo, con tu OK, fuera de horario.
+Se verifican los 5 dominios y la tienda en teléfono. Nadie ve BAC todavía.
+
+### Paso 10. Pruebas en producción
+**Quién:** vos ponés las credenciales de producción en Netlify, y lo probamos
+juntos.
+- Solo las cuentas de prueba ven BAC.
+- Tarjetas reales, montos chicos, aprobadas y denegadas.
+- Cada prueba se libera o se reembolsa.
+- Horario de Powertranz: lunes a jueves, para no caer en viernes.
+
+### Paso 11. Visto bueno de BAC
+**Quién:** Powertranz se lo pide a BAC.
+**Listo cuando:** BAC lo apruebe.
+
+### Paso 12. Encender para todos
+**Quién:** vos, desde AdminTV, un lunes a jueves fuera de horario.
+Revisamos juntos los primeros pedidos y los avisos del repaso automático.
+**Aquí la pasarela queda lista.**
+
+### Después
+- Guardar tarjetas (tokenización), con consentimiento del cliente.
+- Revisar con BAC la opción de cuotas, si les interesa.
