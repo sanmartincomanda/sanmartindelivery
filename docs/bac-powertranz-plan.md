@@ -126,6 +126,14 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
 ## Lo que ya confirmaron Powertranz y BAC
 
 - La cuenta permite SPI + página alojada + 3D Secure con Auth y después Capture.
+- Es una sola cuenta de Powertranz para todo el comercio.
+- Moneda: solo córdobas (código 558, el que ya usa el servidor).
+- Margen: BAC confirma autorizar con un 10% sobre el monto y avisarle al cliente.
+  Nuestra reserva lleva el 10% solo sobre lo que se pesa, así que nunca pasa del
+  10% del total. La tienda ya le muestra al cliente cuánto se reserva y que solo
+  se cobra el total final.
+- 3D Secure: Powertranz deja completar el pago con Y, A o U. Con U el comercio
+  pierde la protección contra ciertos contracargos. Seguimos bloqueando U.
 - Visa y Mastercard con 3DS versión 2. American Express con SafeKey.
 - Se autoriza el monto con el margen incluido. Se captura el total final, nunca
   más de lo autorizado. Lo que sobra lo libera la pasarela sola.
@@ -136,12 +144,16 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
 - Para saber cómo quedó una transacción, sin repetirla:
   `GET /Api/Transactions/<TransactionIdentifier>`.
 - Pruebas: staging en `https://staging.ptranz.com/api/spi/<Endpoint>`, solo con
-  las tarjetas de prueba de Powertranz, aprobadas y denegadas de cada marca y
-  moneda.
+  las tarjetas de prueba de Powertranz, aprobadas y denegadas de cada marca, en
+  córdobas.
 - Producción: Powertranz da acceso después de aprobar las pruebas. Las pruebas en
   producción van de lunes a viernes, de 8:30 a 5:30 hora del Atlántico (6:30 am a
   3:30 pm de Managua en esta época). Después Powertranz pide el visto bueno a
   BAC. No hay pasos a producción viernes, fines de semana ni feriados de Bermuda.
+- Portal del Comercio: el acceso llega en otro correo, de `support@powertranz.bm`,
+  con los usuarios y un enlace para crear la contraseña.
+- Soporte: `BACSOPORTE@POWERTRANZ.bm`, identificando el comercio con su
+  PowerTranz ID.
 
 ## Los pasos
 
@@ -149,11 +161,9 @@ Cada paso dice quién lo hace y cuándo está listo.
 
 ### Paso 1. Cerrar las dudas con BAC y Powertranz
 **Quién:** vos, con el correo preparado.
+**Ya respondido:** el margen, la moneda, que es una sola cuenta y qué pasa con U
+(ver arriba).
 **Falta saber:**
-- qué significa la tolerancia del 20% que mencionó BAC;
-- la moneda;
-- si es una cuenta o tres;
-- qué hacer cuando el banco responde U;
 - si tenemos Kount (antifraude);
 - si hay que registrar la dirección de respuesta;
 - la lista de casos de certificación.
@@ -411,7 +421,7 @@ todavía no se cobraron.
 **Quién:** vos ponés las credenciales de pruebas en las variables del laboratorio,
 y yo corro las pruebas.
 - **Casos:**
-  - aprobadas y denegadas de Visa, Mastercard y Amex, en cada moneda;
+  - aprobadas y denegadas de Visa, Mastercard y Amex, en córdobas;
   - verificación con desafío;
   - cobro parcial;
   - liberación;
