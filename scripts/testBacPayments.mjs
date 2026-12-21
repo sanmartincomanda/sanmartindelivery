@@ -6,6 +6,7 @@ import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { connectDatabaseEmulator, equalTo, get, getDatabase, orderByChild, query, ref, set } from 'firebase/database';
 import { startFakePowertranz } from './qa/fakePowertranz.mjs';
+import { bacManaguaDate } from '../src/services/bacPaymentCore.js';
 
 // BAC card payments (netlify/functions/bac-payment*.mjs) against the Firebase
 // emulator and a local simulated Powertranz (scripts/qa/fakePowertranz.mjs).
@@ -16,7 +17,9 @@ process.env.FIREBASE_DATABASE_EMULATOR_HOST = '127.0.0.1:19000';
 process.env.FIREBASE_DATABASE_URL = `https://${namespace}.firebaseio.com`;
 const PTZ_ID = 'fake-merchant-id';
 const PTZ_PASSWORD = 'fake-password-never-stored';
-const fake = await startFakePowertranz({ powerTranzId: PTZ_ID, powerTranzPassword: PTZ_PASSWORD, hangMs: 1500 });
+// Card details a bank could send back with an approval: none may be stored.
+const BANK_EXTRAS = { PanToken: 'qa-pan-token-31d7', MaskedPan: '411111******1111', CardholderName: 'CLIENTE TARJETA QA' };
+const fake = await startFakePowertranz({ powerTranzId: PTZ_ID, powerTranzPassword: PTZ_PASSWORD, hangMs: 1500, paymentExtras: BANK_EXTRAS });
 const BAC_ENV = {
   BAC_PTZ_ENV: 'staging',
   BAC_PTZ_BASE_URL: fake.url,
@@ -150,7 +153,13 @@ const weigh = (key, { total = 640, sicar = 'linked', estado = 'Preparado' } = {}
 const fakeTx = async (key) => fake.transactions.get((await paymentOf(key)).transactionId);
 
 let checks = 0;
-const test = async (name, fn) => { await fn(); checks++; console.log(`PASS ${name}`); };
+// Each scenario starts with no card attempts counted for anyone today.
+const test = async (name, fn) => {
+  await adminDb.ref('storePaymentLimits').remove();
+  await fn();
+  checks++;
+  console.log(`PASS ${name}`);
+};
 
 try {
   await test('requests need POST, a session, JSON and a known action', async () => {
@@ -243,7 +252,8 @@ try {
     assert.match(page.body, /Tarjeta autorizada/);
     assert.match(page.body, /C\$700\.00/);
     assert.match(page.body, /"outcome":"authorized"/);
-    assert.match(page.headers['Content-Security-Policy'], /frame-ancestors 'self' https:\/\/tienda\.sanmartinsr\.com capacitor:\/\/localhost/);
+    assert.match(page.headers['Content-Security-Policy'], /frame-ancestors 'self' https:\/\/tienda\.sanmartinsr\.com capacitor:\/\/localhost https:\/\/localhost http:\/\/127\.0\.0\.1:\d+;/);
+    assert.match(page.body, /window\.top\.postMessage/);
     const stored = await paymentOf(key);
     assert.equal(stored.status, 'authorized');
     assert.equal(stored.captureDeadline - stored.authorizedAt, 96 * 3_600_000);
@@ -320,6 +330,21 @@ try {
     for (let attempt = 2; attempt <= 5; attempt++) await start('cust-a', key);
     const sixth = await call('cust-a', { action: 'start', orderKey: key });
     assert.equal(sixth.status, 429);
+  });
+
+  await test('eight card attempts a day per customer, across orders; the next day starts again', async () => {
+    for (let index = 0; index < 8; index++) await start('cust-a', await newOrder('cust-a'));
+    const ninthKey = await newOrder('cust-a');
+    const ninth = await call('cust-a', { action: 'start', orderKey: ninthKey });
+    assert.equal(ninth.status, 429);
+    assert.equal(ninth.body.code, 'TOO_MANY_ATTEMPTS_TODAY');
+    assert.equal(await paymentOf(ninthKey), null, 'the bank is not asked');
+    assert.deepEqual(await val('storePaymentLimits/bac/cust-a'), { day: bacManaguaDate(), starts: 8 });
+    await denied(get(ref(clientDb('cust-a'), 'storePaymentLimits/bac/cust-a')));
+    await denied(set(ref(clientDb('cust-a'), 'storePaymentLimits/bac/cust-a'), { day: '2000-01-01', starts: 0 }));
+    await adminDb.ref('storePaymentLimits/bac/cust-a/day').set('2000-01-01');
+    await start('cust-a', ninthKey);
+    assert.equal((await val('storePaymentLimits/bac/cust-a')).starts, 1);
   });
 
   await test('an approval for another amount goes to review instead of authorizing', async () => {
@@ -668,10 +693,25 @@ try {
     }
   });
 
-  await test('no password or SPI token is ever stored', async () => {
-    const dump = JSON.stringify(await val('storePayments'));
+  await test('the response page lets Powertranz frame it, and only safe origins', async () => {
+    const { frameAncestors } = await import('../netlify/functions/bac-payment-response.mjs');
+    const store = ["'self'", 'https://tienda.sanmartinsr.com', 'capacitor://localhost', 'https://localhost'];
+    assert.deepEqual(frameAncestors({ BAC_PTZ_ENV: 'production' }), [...store, 'https://gateway.ptranz.com']);
+    assert.deepEqual(frameAncestors({ BAC_PTZ_ENV: 'staging' }), [...store, 'https://staging.ptranz.com']);
+    assert.deepEqual(frameAncestors({ BAC_PTZ_ENV: 'staging', BAC_PTZ_BASE_URL: 'http://evil.example/api' }), store);
+    assert.deepEqual(
+      frameAncestors({ BAC_PTZ_ENV: 'production', BAC_FRAME_ANCESTORS: 'https://hpp.ptranz.com, javascript:alert(1), http://plain.example, *' }),
+      [...store, 'https://gateway.ptranz.com', 'https://hpp.ptranz.com'],
+    );
+  });
+
+  await test('no card data, password or SPI token is ever stored', async () => {
+    const dump = JSON.stringify((await adminDb.ref().get()).val());
+    assert.ok(dump.includes('"cardBrand":"Visa"'), 'approvals happened');
     assert.ok(!dump.includes(PTZ_PASSWORD));
     assert.ok(!/spi_[0-9a-f]{24}/.test(dump));
+    for (const value of Object.values(BANK_EXTRAS)) assert.ok(!dump.includes(value), value);
+    assert.ok(!/"(PanToken|MaskedPan|CardholderName|Cavv)"/i.test(dump));
   });
 
   console.log(`BAC payments (emulator + simulated Powertranz, ${rulesFile}): ${checks} scenarios passed.`);

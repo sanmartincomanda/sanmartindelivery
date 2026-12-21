@@ -14,7 +14,13 @@ import crypto from 'node:crypto';
 
 // `hostedPage(request, spiToken)` returns the RedirectData html, for browser
 // tests that need a page with a button (scripts/testBacTienda.mjs).
-export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, hangMs = 1500, hostedPage = null } = {}) => {
+// `gatewayPage({ token, transaction })` serves Powertranz's own page at
+// /hpp/{token}, on this server's origin, without merchant headers, like the
+// real hosted page that RedirectData opens. `paymentExtras` adds fields to an
+// approved spi/payment answer (card details a bank could send back).
+export const startFakePowertranz = async ({
+  powerTranzId, powerTranzPassword, hangMs = 1500, hostedPage = null, gatewayPage = null, paymentExtras = {},
+} = {}) => {
   const transactions = new Map();
   const tokens = new Map();
   const queued = new Map();
@@ -51,6 +57,13 @@ export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, ha
       try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
       calls.push({ method: req.method, path, body, headers: req.headers });
 
+      if (gatewayPage && path.startsWith('/hpp/')) {
+        const token = decodeURIComponent(url.pathname.split('/').pop());
+        const html = gatewayPage({ token, transaction: transactions.get(tokens.get(token)) || null });
+        res.writeHead(html ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(html || 'Not found');
+      }
+
       if (req.headers['powertranz-powertranzid'] !== powerTranzId || req.headers['powertranz-powertranzpassword'] !== powerTranzPassword) {
         return reply(res, 401, { Errors: [{ Code: '1', Message: 'Unauthorized' }] });
       }
@@ -67,6 +80,7 @@ export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, ha
         transactions.set(body.TransactionIdentifier, {
           id: body.TransactionIdentifier, orderId: body.OrderIdentifier, amount: Number(body.TotalAmount),
           currency: body.CurrencyCode, state: 'pending', captured: 0, refunded: 0, token, paymentCalls: 0,
+          responseUrl: body.ExtendedData.MerchantResponseUrl,
         });
         tokens.set(token, body.TransactionIdentifier);
         return reply(res, 200, {
@@ -94,6 +108,7 @@ export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, ha
           TotalAmount: mode === 'mismatch' ? transaction.amount + 1 : transaction.amount, CurrencyCode: transaction.currency,
           RRN: '000000000001', CardBrand: 'Visa', IsoResponseCode: '00', ResponseMessage: 'Transaction is approved',
           OrderIdentifier: transaction.orderId, RiskManagement: { ThreeDSecure: { AuthenticationStatus: 'Y', Eci: '05' } },
+          ...paymentExtras,
         }, delay);
       }
 
@@ -137,6 +152,7 @@ export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, ha
   const { port } = server.address();
   return {
     url: `http://127.0.0.1:${port}/api`,
+    origin: `http://127.0.0.1:${port}`,
     calls,
     transactions,
     once: (endpoint, mode) => queued.set(endpoint, [...(queued.get(endpoint) || []), mode]),

@@ -3,9 +3,14 @@
 //
 // The bac-payment and bac-payment-response Netlify functions run in this
 // process (the real handlers, on the emulator database, with real emulator ID
-// tokens) and talk to a local simulated Powertranz (scripts/qa/fakePowertranz.mjs)
-// whose hosted page has a "Pagar" button. Every other non-local request from
-// the browser is aborted, so production and Powertranz are never reached.
+// tokens) and talk to a local simulated Powertranz (scripts/qa/fakePowertranz.mjs).
+// Like the real one, its hosted page opens on its own origin inside the store's
+// iframe, takes the card, and loads our response page in a frame of its own.
+// Every other non-local request from the browser is aborted, so production and
+// Powertranz are never reached.
+//
+// It also checks that no card data ends up anywhere of ours: the database, the
+// functions' logs, the store's code or the store page.
 //
 //   VITE_QA_PROJECT_ID=demo-bac-tienda VITE_QA_AUTH_PORT=19370 VITE_QA_DATABASE_PORT=19371 \
 //     QA_OUT=/tmp/qa-bac-tienda npx vite build --config scripts/qa/vite.emulator.config.mjs
@@ -26,6 +31,17 @@ import { startFakePowertranz } from './qa/fakePowertranz.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+
+// Everything logged in this process (the functions run here), to check later
+// that no card data is ever logged.
+const capturedLogs = [];
+for (const level of ['log', 'info', 'warn', 'error']) {
+  const original = console[level].bind(console);
+  console[level] = (...parts) => {
+    capturedLogs.push(parts.map((part) => (part instanceof Error ? part.stack : typeof part === 'string' ? part : JSON.stringify(part))).join(' '));
+    original(...parts);
+  };
+}
 
 const args = process.argv.slice(2);
 const argValue = (name, fallback) => {
@@ -57,23 +73,50 @@ const BAC_RESPONSE = `${STORE_ORIGIN}/.netlify/functions/bac-payment-response`;
 const PTZ_ID = 'fake-merchant-id';
 const PTZ_PASSWORD = 'fake-password-never-stored';
 const escapeAttribute = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-// What Powertranz's hosted page does when the customer pays: post SpiToken and
-// Response to the MerchantResponseUrl, inside the iframe.
-const hostedPage = (request, spiToken) => `<!doctype html><html lang="es"><head><meta charset="utf-8">
+// What the customer types on the bank's page, and card details a bank could send back.
+const CARD = { number: '4111 1111 1111 1111', expiry: '12/30', cvv: '972' };
+const BANK_EXTRAS = { PanToken: 'qa-pan-token-5f2c9a', MaskedPan: '411111******1111', CardholderName: 'ANA TARJETA QA' };
+const CAVV = 'qa-cavv-AAABBBCCC';
+// RedirectData: like Powertranz's, a form that opens its hosted page, on its
+// own origin, inside the store's iframe.
+const hostedPage = (request, spiToken) => `<!doctype html><html><body>
+<form id="ptz" method="post" action="${fake.origin}/hpp/${encodeURIComponent(spiToken)}"></form>
+<script>document.getElementById('ptz').submit();</script></body></html>`;
+// Powertranz's hosted page: the card form, then our response page in a frame
+// of its own. The card fields have no name: they never leave the bank's page.
+const gatewayPage = ({ token, transaction }) => {
+  if (token === 'frame-check') return `<!doctype html><html><body><iframe title="Respuesta" src="${BAC_RESPONSE}"></iframe></body></html>`;
+  if (!transaction) return null;
+  const response = {
+    SpiToken: token, TransactionIdentifier: transaction.id, OrderIdentifier: transaction.orderId, IsoResponseCode: '3D0',
+    RiskManagement: { ThreeDSecure: { AuthenticationStatus: 'Y', Eci: '05', Cavv: CAVV } }, CardBrand: 'Visa', ...BANK_EXTRAS,
+  };
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8">
 <style>body{font-family:system-ui,sans-serif;margin:0;padding:24px;color:#1f2937}h2{font-size:18px;margin:0 0 6px}p{margin:0 0 16px;color:#586875;font-size:14px}
 label{display:block;font-size:13px;margin:10px 0 4px}input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #c0c9d2;border-radius:6px;font-size:15px}
-button{margin-top:18px;width:100%;padding:12px;border:0;border-radius:6px;background:#d71920;color:#fff;font-size:16px;font-weight:600}</style></head>
-<body><form method="post" action="${escapeAttribute(request.ExtendedData.MerchantResponseUrl)}">
-<h2>Página de pago de prueba</h2><p>Simulada para QA. Monto C$${Number(request.TotalAmount).toFixed(2)}</p>
-<label>Número de tarjeta<input value="4111 1111 1111 1111" readonly></label>
-<label>Vence<input value="12/30" readonly></label>
-<input type="hidden" name="SpiToken" value="${escapeAttribute(spiToken)}">
-<input type="hidden" name="Response" value="${escapeAttribute(JSON.stringify({
-  SpiToken: spiToken, TransactionIdentifier: request.TransactionIdentifier, OrderIdentifier: request.OrderIdentifier,
-  IsoResponseCode: '3D0', RiskManagement: { ThreeDSecure: { AuthenticationStatus: 'Y', Eci: '05' } },
-}))}">
-<button type="submit">Pagar</button></form></body></html>`;
-const fake = await startFakePowertranz({ powerTranzId: PTZ_ID, powerTranzPassword: PTZ_PASSWORD, hostedPage });
+button{margin-top:18px;width:100%;padding:12px;border:0;border-radius:6px;background:#d71920;color:#fff;font-size:16px;font-weight:600}
+iframe{display:none;width:100%;height:320px;border:0}.done #card{display:none}.done iframe{display:block}</style></head>
+<body><form id="card">
+<h2>Página de pago de prueba</h2><p>Simulada para QA. Monto C$${Number(transaction.amount).toFixed(2)}</p>
+<label>Número de tarjeta<input autocomplete="cc-number" value="${CARD.number}" readonly></label>
+<label>Vence<input autocomplete="cc-exp" value="${CARD.expiry}" readonly></label>
+<label>Código de seguridad<input autocomplete="cc-csc" value="${CARD.cvv}" readonly></label>
+<button type="submit">Pagar</button></form>
+<form id="answer" method="post" action="${escapeAttribute(transaction.responseUrl)}" target="merchant">
+<input type="hidden" name="SpiToken" value="${escapeAttribute(token)}">
+<input type="hidden" name="Response" value="${escapeAttribute(JSON.stringify(response))}"></form>
+<iframe name="merchant" title="Respuesta del comercio"></iframe>
+<script>document.getElementById('card').addEventListener('submit', function (event) {
+  event.preventDefault(); document.body.className = 'done'; document.getElementById('answer').submit();
+});</script></body></html>`;
+};
+const fake = await startFakePowertranz({
+  powerTranzId: PTZ_ID, powerTranzPassword: PTZ_PASSWORD, hostedPage, gatewayPage,
+  paymentExtras: { ...BANK_EXTRAS, CardBrand: 'Visa' },
+});
+// The payment sheet's iframe, as the store builds it.
+const BAC_FRAME_SANDBOX = fs.readFileSync(new URL('../src/components/storefront/BacCardPayment.jsx', import.meta.url), 'utf8')
+  .match(/className="bac-frame"[\s\S]*?sandbox="([^"]+)"/)[1];
 Object.assign(process.env, {
   BAC_PTZ_ENV: 'staging',
   BAC_PTZ_BASE_URL: fake.url,
@@ -152,9 +195,13 @@ const anaOrders = async () => Object.entries((await value('orders')) || {}).filt
 
 // ---------- Static server for the QA build ----------
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
-function serve(dir, port) {
+function serve(dir, port, pages = {}) {
   const server = http.createServer((request, response) => {
     const urlPath = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    if (pages[urlPath]) {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return response.end(pages[urlPath]());
+    }
     let file = path.join(dir, urlPath);
     if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dir, 'index.html');
     response.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
@@ -223,6 +270,12 @@ async function openContext(browser, label, kind = 'phone') {
   });
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(`${label} pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    // A frame the browser refused to show (frame-ancestors) shows up here.
+    if (message.type() === 'error' && /Content Security Policy|frame-ancestors/i.test(message.text())) {
+      problems.push(`${label} CSP: ${message.text().slice(0, 200)}`);
+    }
+  });
   return { context, page };
 }
 
@@ -239,6 +292,32 @@ async function shot(page, name) {
   shotNumber += 1;
   await page.screenshot({ path: path.join(SHOTS, `${String(shotNumber).padStart(2, '0')}-${name}.png`) }).catch(() => {});
 }
+// Card data anywhere in the database: the card itself, what a bank could send
+// back, the Powertranz password or a raw SPI token.
+const cardSecrets = () => [
+  CARD.number, CARD.number.replace(/ /g, ''), CARD.expiry, CAVV, ...Object.values(BANK_EXTRAS), PTZ_PASSWORD,
+  ...[...fake.transactions.values()].map((transaction) => transaction.token),
+];
+const CARD_FIELD = /^(cvv2?|cvc|csc|pan|pantoken|maskedpan|cardnumber|card_number|cardholder|cardholdername|expirydate|expirationdate|cavv|spitoken)$/i;
+async function cardDataInDatabase() {
+  const secrets = cardSecrets();
+  const found = [];
+  const walk = (value, where) => {
+    if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) {
+        if (CARD_FIELD.test(key)) found.push(`field ${where}/${key}`);
+        walk(child, `${where}/${key}`);
+      }
+      return;
+    }
+    const text = String(value);
+    if (text === CARD.cvv) found.push(`security code at ${where}`);
+    for (const secret of secrets) if (text.includes(secret)) found.push(`"${secret.slice(0, 8)}…" at ${where}`);
+  };
+  walk((await db.ref().get()).val(), '');
+  return found;
+}
+
 // A failed step skips the rest of its flow (startFlow resets it).
 let flowFailed = false;
 const startFlow = () => { flowFailed = false; };
@@ -262,7 +341,8 @@ const expectText = async (locator, text, timeout = 15000) => {
 const waitFor = async (check, label, timeout = 15000) => {
   const until = Date.now() + timeout;
   while (Date.now() < until) {
-    if (await check()) return;
+    const found = await check();
+    if (found) return found;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   throw new Error(`Timed out: ${label}`);
@@ -347,7 +427,15 @@ const cashOrder = (key) => ({
 const BUILD_HAS_BAC = builtCode.includes('sanmartin-bac');
 const moneyText = (amount) => new RegExp(`C\\$\\s?${Math.floor(amount).toLocaleString('en-US').replace(',', ',?')}[.,]00`);
 
-const server = await serve(DIST, PORT);
+// A store page with the payment sheet's iframe, opening a Powertranz page that
+// frames our response page: store > Powertranz > response. Served by the local
+// server like the store (Chromium blocks local frames in intercepted pages).
+const frameCheckPage = () => `<!doctype html><html><body>
+<script>window.bacMessages = []; addEventListener('message', function (event) {
+  if (event.data && event.data.source === 'sanmartin-bac') window.bacMessages.push({ origin: event.origin, outcome: event.data.outcome });
+});</script>
+<iframe class="bac-frame" title="Banco" sandbox="${BAC_FRAME_SANDBOX}" src="${fake.origin}/hpp/frame-check"></iframe></body></html>`;
+const server = await serve(DIST, PORT, { '/__qa/frame-check': frameCheckPage });
 const browser = await chromium.launch();
 try {
   await ensureUser();
@@ -441,6 +529,14 @@ try {
         assert.equal(fake.calls.find((call) => call.path === '/spi/auth')?.body?.TotalAmount, RESERVE, 'the bank is asked for the reserve');
         await bacSheet(page).getByText(moneyText(RESERVE)).first().waitFor();
         await expectText(bacSheet(page), 'Tienes hasta las');
+        // The card is typed on the bank's page, on its own origin: the store cannot read it.
+        const bankFrame = await waitFor(() => page.frames().find((frame) => frame.url().startsWith(`${fake.origin}/hpp/`)), 'the bank page');
+        assert.notEqual(new URL(bankFrame.url()).origin, new URL(BASE).origin);
+        const readable = await page.evaluate(() => {
+          try { return Boolean(document.querySelector('.bac-frame').contentDocument); } catch { return false; }
+        });
+        assert.equal(readable, false, 'the store cannot read the bank page');
+        assert.ok(!(await page.content()).includes(CARD.number.slice(0, 4)), 'no card number in the store page');
         await shot(page, `${kind}-bank-page`);
       }, page);
 
@@ -465,6 +561,9 @@ try {
         assert.equal((await value(`sicarQuoteQueue/${orderKey}`))?.status, 'pending', 'SICAR asked');
         assert.equal((await value(`storePayments/bac/${orderKey}`)).status, 'authorized');
         assert.equal(fake.countCalls('/spi/auth'), 2, 'two attempts');
+        // Of the card, only its brand is kept.
+        assert.equal((await value(`storePayments/bac/${orderKey}`)).cardBrand, 'Visa');
+        assert.deepEqual(await cardDataInDatabase(), [], 'card data in the database');
         await shot(page, `${kind}-authorized`);
       }, page);
 
@@ -578,6 +677,44 @@ try {
       await context.close();
     }
   }
+
+  // ---------------------------------------------------------------------
+  // Inside Powertranz's frame our response page still shows and tells the store.
+  // ---------------------------------------------------------------------
+  {
+    startFlow();
+    const { context, page } = await openContext(browser, 'frame-check', 'phone');
+    try {
+      await step('the bank page can show our response page, and it reaches the store', async () => {
+        await page.goto(`${BASE}/__qa/frame-check`);
+        const answer = await waitFor(() => page.frames().find((frame) => frame.url() === BAC_RESPONSE), 'our page inside the bank page');
+        assert.ok(answer.parentFrame().url().startsWith(`${fake.origin}/hpp/`), 'framed by the bank page');
+        await answer.getByText('Este intento de pago ya no está activo').waitFor({ timeout: 10000 });
+        const messages = await waitFor(async () => {
+          const list = await page.evaluate(() => window.bacMessages);
+          return list.length ? list : null;
+        }, 'the message to the store');
+        assert.deepEqual(messages, [{ origin: STORE_ORIGIN, outcome: 'unknown' }]);
+      }, page);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // No card data anywhere of ours.
+  // ---------------------------------------------------------------------
+  startFlow();
+  await step('no card data kept: database, function logs and store code', async () => {
+    assert.ok(fake.transactions.size >= 4, 'the flows above paid with the card');
+    assert.deepEqual(await cardDataInDatabase(), [], 'card data in the database');
+    const logs = capturedLogs.join('\n');
+    for (const secret of cardSecrets()) assert.ok(!logs.includes(secret), `card data in the logs: "${secret.slice(0, 8)}…"`);
+    const code = builtCode.toLowerCase();
+    for (const word of ['powertranzpassword', 'powertranzid', 'bac_ptz_password', 'bac_ptz_id', 'cc-number', 'cc-csc', 'cc-exp', PTZ_PASSWORD]) {
+      assert.ok(!code.includes(word), `the store code contains "${word}"`);
+    }
+  });
 } catch (error) {
   if (!error.onlyOff) throw error;
 } finally {

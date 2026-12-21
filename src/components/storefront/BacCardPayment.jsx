@@ -113,10 +113,12 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
           return;
         }
       }
-      setErrorText(error.code === 'TOO_MANY_ATTEMPTS'
-        ? 'Llegaste al límite de intentos con tarjeta para este pedido. Elige otro método de pago.'
-        : 'No pudimos abrir la página de pago. Revisa tu conexión e intenta de nuevo.');
-      setPhase(error.code === 'TOO_MANY_ATTEMPTS' ? 'limit' : 'error');
+      const limitText = {
+        TOO_MANY_ATTEMPTS: 'Llegaste al límite de intentos con tarjeta para este pedido. Elige otro método de pago.',
+        TOO_MANY_ATTEMPTS_TODAY: 'Llegaste al límite de intentos con tarjeta por hoy. Elige otro método de pago.',
+      }[error.code];
+      setErrorText(limitText || 'No pudimos abrir la página de pago. Revisa tu conexión e intenta de nuevo.');
+      setPhase(limitText ? 'limit' : 'error');
     }
   }, [applyStatus, orderKey]);
 

@@ -17,6 +17,10 @@
 //   cannot change an order after creating it, so only staff or the SICAR sync
 //   can produce that.
 // - Never store card numbers, CVV, the SPI token or the Powertranz password.
+//   The card is typed on Powertranz's own page; this server only sees the SPI
+//   token and the result, and keeps a short list of fields from them.
+// - Each customer gets a few card attempts a day across all their orders, so
+//   nobody can use the store to try stolen cards one after another.
 // - When Powertranz does not answer a financial call, the payment goes to
 //   `verifying` and nothing is retried blindly.
 //
@@ -32,6 +36,7 @@ import {
   BAC_PAYMENT_HOLD,
   BAC_PAYMENT_HOLD_CLOSED,
   BAC_SWITCH_METHODS,
+  bacManaguaDate,
   bacOrderDeadline,
   computeBacReserve,
   isBacOnlinePayment,
@@ -45,6 +50,7 @@ export const BAC_PATHS = {
   payments: 'storePayments/bac',
   settings: 'storePaymentSettings/bac',
   locks: 'storePaymentLocks/bac',
+  limits: 'storePaymentLimits/bac',
   orders: 'orders',
   userRoles: 'userRoles',
   storeUsers: 'storeUsers',
@@ -59,6 +65,7 @@ export const BAC_DEFAULTS = Object.freeze({
   captureWindowHours: 96,
   captureWarningHours: 72,
   maxStartsPerOrder: 5,
+  maxStartsPerCustomerPerDay: 8,
   maxCaptureAttempts: 3,
 });
 
@@ -123,6 +130,22 @@ const hashToken = (token) => crypto.createHash('sha256').update(String(token || 
 
 // ---------------------------------------------------------------------------
 // Configuration (Netlify environment). Secrets never leave this module.
+
+// The origin of Powertranz's pages. Its hosted page loads our response page
+// inside one of its own frames, so that page has to let Powertranz frame it.
+export const bacGatewayOrigin = (env = process.env) => {
+  const override = String(env.BAC_PTZ_BASE_URL || '').trim();
+  try {
+    if (override) {
+      const url = new URL(override);
+      return url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname) ? url.origin : '';
+    }
+    const base = POWERTRANZ_BASE[String(env.BAC_PTZ_ENV || 'staging').trim().toLowerCase()];
+    return base ? new URL(base).origin : '';
+  } catch {
+    return '';
+  }
+};
 
 export const getBacConfig = (env = process.env) => {
   const environment = String(env.BAC_PTZ_ENV || 'staging').trim().toLowerCase();
@@ -589,6 +612,15 @@ export const startBacPayment = async ({ database, config, uid, orderKey, now = D
     }
     const starts = Number(existing?.starts || 0);
     if (starts >= settings.maxStartsPerOrder) fail('Llegaste al limite de intentos con tarjeta para este pedido.', 429, 'TOO_MANY_ATTEMPTS');
+    // Attempts per customer and day, across orders (see header). The count
+    // keeps only today's date, so it never grows.
+    const day = bacManaguaDate(now);
+    const counted = await database.ref(`${BAC_PATHS.limits}/${uid}`).transaction((current) => {
+      const used = current?.day === day ? Number(current.starts || 0) : 0;
+      if (used >= settings.maxStartsPerCustomerPerDay) return undefined;
+      return { day, starts: used + 1 };
+    });
+    if (!counted.committed) fail('Llegaste al limite de intentos con tarjeta por hoy.', 429, 'TOO_MANY_ATTEMPTS_TODAY');
 
     const transactionId = crypto.randomUUID();
     const email = String((await database.ref(`${BAC_PATHS.storeUsers}/${uid}/email`).get()).val() || '').trim();

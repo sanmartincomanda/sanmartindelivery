@@ -3,8 +3,12 @@
 // iframe. The post only says which payment to look at: completeBacPayment asks
 // Powertranz for the real result. The page tells the store (postMessage, no
 // sensitive data) and offers a link back for a full-page visit.
+//
+// Powertranz loads this page inside a frame of its own hosted page, which sits
+// in the store's iframe: store > Powertranz > this page. So Powertranz's origin
+// must be allowed to frame it, and the store is window.top, not window.parent.
 import { getFirebaseAdmin } from './_shared/poket.mjs';
-import { completeBacPayment, getBacConfig } from './_shared/bacPayments.mjs';
+import { bacGatewayOrigin, completeBacPayment, getBacConfig } from './_shared/bacPayments.mjs';
 
 const STORE_FRAME_ANCESTORS = ["'self'", 'https://tienda.sanmartinsr.com', 'capacitor://localhost', 'https://localhost'];
 
@@ -79,7 +83,7 @@ export const renderPage = (result, returnOrigin) => {
   <a href="${escapeHtml(returnLink(returnOrigin, result))}" target="_top">Volver a la tienda</a>
 </main>
 <script>
-  try { if (window.parent && window.parent !== window) window.parent.postMessage(${message}, '*'); } catch (error) {}
+  try { if (window.top && window.top !== window) window.top.postMessage(${message}, '*'); } catch (error) {}
 </script>
 </body>
 </html>`;
@@ -100,6 +104,12 @@ const parseFields = (event) => {
   return Object.fromEntries(new URLSearchParams(raw));
 };
 
+export const frameAncestors = (env = process.env) => [...new Set([
+  ...STORE_FRAME_ANCESTORS,
+  bacGatewayOrigin(env),
+  ...String(env.BAC_FRAME_ANCESTORS || '').split(',').map((value) => value.trim()).filter((value) => /^https:\/\/[a-z0-9.-]+$/i.test(value)),
+].filter(Boolean))];
+
 const pageHeaders = () => ({
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -107,7 +117,7 @@ const pageHeaders = () => ({
     "default-src 'none'",
     "style-src 'unsafe-inline'",
     "script-src 'unsafe-inline'",
-    `frame-ancestors ${[...STORE_FRAME_ANCESTORS, ...String(process.env.BAC_FRAME_ANCESTORS || '').split(',').map((value) => value.trim()).filter((value) => /^https:\/\/[a-z0-9.-]+$/i.test(value))].join(' ')}`,
+    `frame-ancestors ${frameAncestors().join(' ')}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join('; '),

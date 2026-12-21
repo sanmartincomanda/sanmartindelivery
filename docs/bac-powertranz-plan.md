@@ -33,6 +33,68 @@ Todo lo que se construya nace apagado.
 4. Si se cancela antes del cobro, se libera todo. Si se cancela después, se
    devuelve con un reembolso, que solo puede hacer un administrador.
 
+## Seguridad de la tarjeta
+
+**Regla:** la tarjeta nunca pasa por nosotros, ni siquiera cifrada. Guardarla nos
+obligaría a cumplir el estándar completo de tarjetas (PCI DSS), con auditorías y
+escaneos, y una filtración sería responsabilidad nuestra. Con la página de
+Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
+
+**Qué pasa con cada dato**
+
+| Dato | Dónde se escribe | Qué guardamos |
+|---|---|---|
+| Número, vencimiento, código de seguridad y nombre | En la página de Powertranz, en su propio dominio | Nada. La tienda no puede leer esa página y nuestro servidor nunca los recibe. |
+| Resultado del banco | Nuestro servidor lo confirma con Powertranz | Estado, montos, código de autorización, número de referencia (RRN), marca (Visa, Mastercard o Amex) y resultado de 3D Secure. |
+| Token de la sesión de pago (SpiToken) | Lo usa el navegador mientras paga | Solo su huella (hash) mientras se paga; se borra al terminar. |
+| Datos extra que el banco pueda mandar: token de la tarjeta, número enmascarado, nombre, código 3D Secure | En la respuesta de Powertranz | Nada: el servidor solo lee una lista corta de campos. |
+| Usuario y clave de Powertranz | En las variables de Netlify | Solo los usa el servidor. No están en la tienda ni en la base de datos. |
+
+**Protecciones**
+- **3D Secure obligatorio:** si el banco no confirma la tarjeta, no se cobra.
+- **El navegador no decide:** el servidor confirma el resultado con Powertranz
+  antes de soltar el pedido. Solo el servidor escribe los pagos; las reglas de la
+  base no dejan que nadie más los cambie.
+- **Contra quien prueba tarjetas robadas:**
+  - hay que tener cuenta e iniciar sesión;
+  - 5 intentos por pedido;
+  - 8 intentos por cliente al día, sumando todos sus pedidos.
+- **Página de respuesta:**
+  - solo se deja mostrar dentro de la tienda, las apps y la página de Powertranz;
+  - a la tienda le avisa solo el número de pedido y el resultado.
+- **Registros:** las funciones no anotan datos de la tarjeta ni respuestas
+  completas del banco.
+- **Reembolsos:** solo administradores.
+
+**Cómo se comprueba**
+- `test:bac-tienda` paga con un Powertranz simulado que, como el real:
+  - abre su página en otro dominio;
+  - muestra nuestra página de respuesta dentro de la suya;
+  - manda datos extra de la tarjeta.
+
+  Comprueba que la tienda no puede leer la página del banco, que el aviso llega a
+  la tienda, y que no quedan datos de la tarjeta en la base, en los registros de
+  las funciones ni en el código de la tienda.
+- `test:bac-payments` comprueba lo mismo del lado del servidor, más los límites
+  de intentos.
+- Pruebas de mutación: si alguien guarda un dato de la tarjeta, lo anota en los
+  registros, quita a Powertranz de los marcos permitidos o quita el límite
+  diario, las pruebas fallan.
+
+**Pendiente**
+- **Paso 7, en staging:**
+  - confirmar el dominio exacto desde el que Powertranz muestra su página (si no
+    es el de su API, se agrega en `BAC_FRAME_ANCESTORS`);
+  - confirmar que 3D Secure funciona dentro de las apps.
+- **Antes de encender (paso 9):** proteger la página de la tienda que contiene
+  el recuadro con una política de seguridad de contenido (CSP), para que el
+  navegador solo ejecute código de nuestro dominio. Hoy la tienda no carga
+  código de terceros, así que es viable. Se publica primero en modo de solo
+  aviso, para no romper la tienda, y se activa cuando no haya avisos.
+- **Tarjetas guardadas:** no las hacemos. Si un día se quieren, se usa la
+  tokenización de Powertranz: el banco guarda la tarjeta y nosotros solo una
+  referencia que no sirve fuera de nuestra cuenta.
+
 ## Decisiones tomadas
 
 | Tema | Decisión |
@@ -147,8 +209,9 @@ igual.
 - Las funciones `bac-payment` (acciones), `bac-payment-response` (respuesta del
   banco) y `bac-payment-sweep` (cada 15 minutos).
 - Las reglas de `storePayments/bac` y `storePaymentSettings/bac`.
-- El Powertranz simulado (`scripts/qa/fakePowertranz.mjs`) y 30 pruebas
-  (`npm run test:bac-payments` con el emulador; 5 se sumaron en el paso 5).
+- El Powertranz simulado (`scripts/qa/fakePowertranz.mjs`) y 32 pruebas
+  (`npm run test:bac-payments` con el emulador; 5 se sumaron en el paso 5 y 2
+  con la seguridad de la tarjeta).
 
 **Cómo quedó:**
 - El pedido se paga con el método exacto `TARJETA EN LINEA BAC`. "POS BAC" sigue
@@ -233,10 +296,10 @@ todavía no se cobraron.
   - el cliente no puede soltarlo, ni al cancelar;
   - el cliente no puede mandarlo a SICAR.
 - **Pruebas:**
-  - `test:bac-tienda`: 23 pasos en el navegador, teléfono y computadora, contra
+  - `test:bac-tienda`: 25 pasos en el navegador, teléfono y computadora, contra
     la tienda real con emuladores y el Powertranz simulado. Cubre BAC apagado,
-    compra, rechazo, reintento, autorización, cambio a efectivo, vencimiento y
-    que Comanda no muestra los pedidos retenidos.
+    compra, rechazo, reintento, autorización, cambio a efectivo, vencimiento,
+    que Comanda no muestra los pedidos retenidos y la seguridad de la tarjeta.
   - `test:bac-core`: 7 grupos de reglas compartidas.
   - `test:security-rules`: 14 casos nuevos.
   - Las pruebas de mutación detectan cada regla nueva, el filtro de Comanda y el
@@ -284,6 +347,10 @@ y yo corro las pruebas.
   - liberación;
   - reembolso;
   - consulta de estado.
+- **Seguridad (ver "Seguridad de la tarjeta"):**
+  - el dominio desde el que Powertranz muestra su página;
+  - nuestra página de respuesta dentro de la suya;
+  - 3D Secure dentro de las apps Android y iPhone.
 - **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en
   su portal.
 
@@ -300,6 +367,8 @@ y yo corro las pruebas.
 ### Paso 9. Publicar apagado
 **Quién:** yo, con tu OK, fuera de horario.
 Se verifican los 5 dominios y la tienda en teléfono. Nadie ve BAC todavía.
+La política de seguridad de contenido (CSP) sale en modo de solo aviso. Se activa
+antes del paso 12 si no hubo avisos.
 
 ### Paso 10. Pruebas en producción
 **Quién:** vos ponés las credenciales de producción en Netlify, y lo probamos
