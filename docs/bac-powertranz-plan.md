@@ -8,7 +8,8 @@ Estado: pasos 4, 5 y 6 hechos en la rama `feature/bac-powertranz`, sin publicar.
 También está lista la protección CSP en modo de solo aviso, que sale en el paso 9,
 y el recuadro de la tarjeta ya abre la página del banco sin script en línea.
 La corrección de reglas de Poket del paso 8 está lista en la rama, sin publicar.
-Mi parte del laboratorio (paso 3) también está lista en la rama, sin publicar.
+Pasos 2 y 3 hechos: la página alojada existe (`SanMartin` / `sanmartin1`) y el
+laboratorio está armado en `bac-lab`. Sigue el paso 7.
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -184,6 +185,7 @@ Cada paso dice quién lo hace y cuándo está listo.
 Las credenciales de pruebas que te llegaron por correo seguro se quedan con vos
 hasta el paso 7. No van en el chat.
 **Listo cuando:** la página exista y yo tenga `PageSet` y `PageName`.
+**Estado: hecho.** PageSet `SanMartin`, PageName `sanmartin1`.
 
 ### Paso 3. Laboratorio aparte
 **Quién:** vos configurás, yo preparo el código.
@@ -196,6 +198,15 @@ SICAR, no mueve inventario, no da puntos y no avisa a clientes.
 - **Yo:** hacer que la tienda pueda usar ese Firebase de pruebas sin cambiar nada
   para la tienda real, que sigue usando el suyo. **Hecho en la rama, sin
   publicar.**
+
+**Estado: hecho.** Ninguno de estos datos es secreto:
+- Firebase de pruebas: `sanmartin-lab-8cbdef`, con las reglas de `bac-lab` y la
+  semilla cargadas, y un usuario `admin`.
+- Dirección: https://bac-lab--verdant-youtiao-5cd9d3.netlify.app (publicación de
+  la rama `bac-lab` en el mismo sitio de Netlify; producción sigue saliendo de
+  `main`).
+- Las variables del laboratorio están solo en `branch:bac-lab`. Las de
+  producción quedaron idénticas, y los 5 dominios reales siguieron en c864576.
 
 **Cómo funciona el laboratorio**
 - Es la misma web, publicada por Netlify desde una rama aparte (`bac-lab`). Queda
