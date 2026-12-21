@@ -4,7 +4,8 @@ Plan para cobrar con tarjeta en la tienda (web, Android y iPhone) usando la
 pasarela de BAC Credomatic, que procesa Powertranz. BAC se suma a los métodos
 actuales: Poket, tarjeta con POS al entregar y efectivo siguen igual.
 
-Estado: plan. Nada programado ni publicado. Todo lo que se construya nace apagado.
+Estado: pasos 4 y 5 hechos en la rama `feature/bac-powertranz`, sin publicar.
+Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
 
@@ -146,8 +147,8 @@ igual.
 - Las funciones `bac-payment` (acciones), `bac-payment-response` (respuesta del
   banco) y `bac-payment-sweep` (cada 15 minutos).
 - Las reglas de `storePayments/bac` y `storePaymentSettings/bac`.
-- El Powertranz simulado (`scripts/qa/fakePowertranz.mjs`) y 25 pruebas
-  (`npm run test:bac-payments` con el emulador).
+- El Powertranz simulado (`scripts/qa/fakePowertranz.mjs`) y 30 pruebas
+  (`npm run test:bac-payments` con el emulador; 5 se sumaron en el paso 5).
 
 **Cómo quedó:**
 - El pedido se paga con el método exacto `TARJETA EN LINEA BAC`. "POS BAC" sigue
@@ -195,6 +196,65 @@ todavía no se cobraron.
 - Revisar que la verificación del banco funcione dentro de las apps.
 
 **Listo cuando:** pasen las pruebas y las capturas en computadora y teléfono.
+
+**Estado: hecho en la rama `feature/bac-powertranz`, sin publicar.**
+
+**Cómo quedó:**
+- **BAC apagado:** la tienda le pregunta al servidor si el cliente puede pagar
+  con BAC. Si está apagado o la consulta falla, muestra exactamente los métodos
+  de hoy. Comparación con `main` píxel a píxel: 14 pantallas (inicio, carrito,
+  entrega, retiro, pago, revisión y un pedido en efectivo, en teléfono y
+  computadora), 0 diferencias.
+- **Opción de pago:** "Tarjeta en línea" aparece primero, con el aviso "Reservamos
+  hasta C$X en tu tarjeta": el total aproximado más 10% de los productos por
+  peso. Las cajas, los productos por unidad, el envío y los regalos no llevan
+  margen. En Ruta San Martín programada a más de 3 días la opción aparece
+  desactivada. En la revisión el botón dice "Confirmar y pagar".
+- **Pedido retenido:** al confirmar, el pedido se crea esperando la tarjeta, con
+  la hora del servidor. Mientras espera:
+  - Comanda y Cocina no lo ven;
+  - SICAR no lo cotiza, y por eso tampoco sale el WhatsApp al cliente, que se
+    arma con la cotización.
+- **Página del banco:** se abre dentro de la tienda.
+  - Si el banco rechaza: "Intentar de nuevo" o "Cambiar método de pago".
+  - Si autoriza: el servidor pasa el pedido a la tienda (aviso a cocina y
+    cotización de SICAR).
+- **Cambiar de método:** POS, Poket o efectivo. El pedido pasa a la tienda sin
+  cobrar nada.
+- **En "Tu pedido":** "Esperando tu tarjeta", con la hora límite y los botones
+  "Pagar con tarjeta" y "Cambiar método de pago". Después muestra "Tarjeta
+  autorizada", lo cobrado, lo liberado o el reembolso.
+- **A los 30 minutos sin autorizar:** el servidor anula el pedido ("anulado por
+  falta de pago") y devuelve la regalía. Los puntos Gold y el cupón vuelven por
+  el puente de SICAR, como en cualquier cancelación. Lo hace el repaso de cada
+  15 minutos, o antes si el cliente vuelve a la tienda.
+- **Reglas** (en el archivo del repositorio, se publican en el paso 8):
+  - un pedido BAC del cliente nace retenido, con la hora del servidor;
+  - el cliente no puede soltarlo, ni al cancelar;
+  - el cliente no puede mandarlo a SICAR.
+- **Pruebas:**
+  - `test:bac-tienda`: 23 pasos en el navegador, teléfono y computadora, contra
+    la tienda real con emuladores y el Powertranz simulado. Cubre BAC apagado,
+    compra, rechazo, reintento, autorización, cambio a efectivo, vencimiento y
+    que Comanda no muestra los pedidos retenidos.
+  - `test:bac-core`: 7 grupos de reglas compartidas.
+  - `test:security-rules`: 14 casos nuevos.
+  - Las pruebas de mutación detectan cada regla nueva, el filtro de Comanda y el
+    error de pantalla que se corrigió (la página del banco se cerraba antes de
+    tiempo).
+
+**Para antes de encender:**
+- **Integrador de SICAR:** tiene que recibir la versión que reconoce "TARJETA EN
+  LINEA BAC". Si no, la cotización diría "Efectivo". Es un cambio en tu servidor
+  de SICAR: lo hacemos con tu autorización.
+- **Apps:** el código ya deja que la respuesta del banco se muestre dentro de
+  las apps. Falta probarlo en un teléfono con staging (paso 7): que la página de
+  Powertranz y el desafío del banco carguen dentro de la app. Si Powertranz no
+  deja mostrarla dentro, se abre en el navegador del teléfono y se vuelve con el
+  enlace "Volver a la tienda".
+- **Paso 6:** los pedidos anulados por falta de pago gastan un número. Comanda
+  va a ver saltos en la numeración; conviene mostrarlos aparte como "anulado:
+  tarjeta no autorizada".
 
 ### Paso 6. Comanda y AdminTV
 **Quién:** yo.

@@ -26,7 +26,7 @@ export default function RetailCheckout(props) {
     QuantityInput, LocationCaptureBlock, SlotPicker, GiftProgress, GiftCard, GiftLine, PoketLogo } = ui;
   const { pickupFlow, routeSanMartinFlow, selectedRouteSlot, routeMinimumShortfall, paymentValue,
     canSubmitDelivery, storeClosed, rewardCartPreview, deliveryChoices, paymentChoices,
-    showWelcomeCouponCard, welcomeCouponCanApply, welcomeCouponIsApplied } = model;
+    showWelcomeCouponCard, welcomeCouponCanApply, welcomeCouponIsApplied, bac = null } = model;
   const online = useOnlineStatus();
   const content = useRef(null);
   const direction = useRef('forward');
@@ -53,7 +53,7 @@ export default function RetailCheckout(props) {
   const continueDisabled = submitting || !cartItems.length ||
     (step === 'address' && Boolean(currentUser) && !addressReady) ||
     (step === 'schedule' && (!selectedRouteSlot || routeMinimumShortfall > 0)) ||
-    (step === 'review' && (!canSubmitDelivery || storeClosed || !online));
+    (step === 'review' && (!canSubmitDelivery || storeClosed || !online || (bac && !bac.scheduleOk)));
   const continueFlow = () => {
     if (step === 'address' && !currentUser) { onOpenLogin(); return; }
     if (step === 'review') {
@@ -71,6 +71,15 @@ export default function RetailCheckout(props) {
       <div className="retail-total"><dt>{step === 'cart' ? 'Subtotal' : 'Total aproximado'}</dt><dd>{money(step === 'cart' ? discountedProductTotal : approximateTotalAmount)}</dd></div>
     </dl>
   );
+  // Card in line (BAC): the reserve the bank holds while the order is weighed.
+  const bacReserve = bac?.reserve;
+  const bacNotice = bac && <div className="retail-notice bac-reserve-notice" role="status">
+    {bac.scheduleOk ? <>
+      <strong>{bacReserve?.marginAmount > 0 ? `Reservamos hasta ${money(bacReserve.reservedAmount)} en tu tarjeta` : `Reservamos ${money(bacReserve?.reservedAmount)} en tu tarjeta`}</strong>
+      <p>{bacReserve?.marginAmount > 0 ? `Es el total aproximado más ${bacReserve.marginPercent}% de los productos por peso. ` : ''}Te cobramos solo el total final según el peso real; lo que no se use se libera según los tiempos de tu banco.</p>
+      <p>Al confirmar se abre la página segura de BAC para escribir tu tarjeta. Tu pedido pasa a la tienda cuando tu banco la autorice.</p>
+    </> : <p>La tarjeta en línea es para entregas de hoy a {bac.maxScheduleDays} días. Cambiá la fecha o el método de pago.</p>}
+  </div>;
   const gifts = <>
     <GiftCard eligible={firstOrderRewardEnabled} selectedItem={selectedFirstOrderGift} onOpen={onOpenFirstOrderGift} />
     {selectedFirstOrderGift && <GiftLine item={selectedFirstOrderGift} />}
@@ -136,8 +145,9 @@ export default function RetailCheckout(props) {
               </>}
               {step === 'schedule' && <SlotPicker slots={routeSlots} selectedId={routeSlotId} shortfall={routeMinimumShortfall} onSelect={onRouteSlotChange} />}
               {step === 'payment' && <>
-                <div className="retail-option-list">{paymentChoices.map((payment) => <button type="button" key={payment.value} className="retail-option" aria-pressed={paymentValue === payment.value} onClick={() => onCustomerChange('metodoPago', payment.value)}>{payment.value === 'LINK DE PAGO' ? <PoketLogo size={28} inverted={false} /> : <Icon name={payment.icon} />}<span><strong>{payment.title}</strong><small>{payment.detail}</small></span><span className="retail-radio" aria-hidden="true" /></button>)}</div>
+                <div className="retail-option-list">{paymentChoices.map((payment) => <button type="button" key={payment.value} className="retail-option" aria-pressed={paymentValue === payment.value} disabled={payment.disabled} onClick={() => onCustomerChange('metodoPago', payment.value)}>{payment.value === 'LINK DE PAGO' ? <PoketLogo size={28} inverted={false} /> : <Icon name={payment.icon} />}<span><strong>{payment.title}</strong><small>{payment.detail}</small></span><span className="retail-radio" aria-hidden="true" /></button>)}</div>
                 {paymentValue === 'LINK DE PAGO' && <p className="retail-notice">Se generará un link de pago automático cuando el pedido esté listo.</p>}
+                {bacNotice}
                 {paymentValue === 'EFECTIVO' && <label className="retail-field">Necesito cambio para<input className="store-field" value={customer.cambioPara || ''} inputMode="decimal" onChange={(event) => onCustomerChange('cambioPara', event.target.value)} placeholder="Ej. C$ 500" /></label>}
               </>}
               {step === 'benefits' && <>
@@ -149,19 +159,20 @@ export default function RetailCheckout(props) {
               </>}
               {step === 'review' && <>
                 <div className="retail-review-block"><div><h2>Entrega</h2><button type="button" className="retail-text-button" onClick={() => go('delivery')}>Cambiar</button></div><strong>{pickupFlow ? 'Retiro en tienda' : routeSanMartinFlow ? 'Ruta San Martín' : 'Delivery'}</strong><p>{pickupFlow ? selectedBranch?.address : deliveryAddress?.direccion}</p>{deliveryAddress?.referencia && !pickupFlow && <small>{deliveryAddress.referencia}</small>}{routeSanMartinFlow && <p>{selectedRouteSlot?.dateLabel} · {selectedRouteSlot?.label}</p>}</div>
-                <div className="retail-review-block"><div><h2>Pago</h2><button type="button" className="retail-text-button" onClick={() => go('payment')}>Cambiar</button></div><p>{paymentChoices.find((payment) => payment.value === paymentValue)?.title}{paymentValue === 'EFECTIVO' && customer.cambioPara ? ` · Cambio para ${customer.cambioPara}` : ''}</p></div>
+                <div className="retail-review-block"><div><h2>Pago</h2><button type="button" className="retail-text-button" onClick={() => go('payment')}>Cambiar</button></div><p>{paymentChoices.find((payment) => payment.value === paymentValue)?.title}{paymentValue === 'EFECTIVO' && customer.cambioPara ? ` · Cambio para ${customer.cambioPara}` : ''}{bac?.scheduleOk && bacReserve ? ` · Reserva ${bacReserve.marginAmount > 0 ? 'hasta ' : ''}${money(bacReserve.reservedAmount)}` : ''}</p></div>
                 <div className="retail-review-block"><div><h2>Productos</h2><button type="button" className="retail-text-button" onClick={() => go('cart')}>Editar</button></div>{cartItems.map((item) => <div className="retail-review-item" key={item.codigo}><span>{formatQuantity(item.cantidad, item.unidad)} {item.unidad} · {item.nombre}</span><strong>{money(item.subtotal)}</strong></div>)}</div>
                 {gifts}
                 <button type="button" className="retail-text-button" onClick={() => go('benefits')}>Editar cupón o beneficios</button>
                 <label className="retail-field">Notas para tu pedido <small>(opcional)</small><textarea className="store-field" value={notes} onChange={(event) => onNotesChange(event.target.value)} rows={3} /></label>
                 {totals}<p className="retail-footnote">IVA incluido. El total puede variar según el peso final de los productos.</p>
                 {!canSubmitDelivery && <p className="retail-notice" role="status">{deliverySummary?.message || 'Revisá la dirección y la franja de entrega.'}</p>}
+                {bac && !bac.scheduleOk && bacNotice}
                 {storeClosed && <div className="retail-notice"><p>{storeClosedMessage}</p><button className="retail-text-button" type="button" onClick={onStoreClosed}>Ver horario</button><button className="retail-text-button" type="button" onClick={() => go('delivery')}>Cambiar modalidad</button></div>}
               </>}
             </>}
           </div>
         </div>
-        {cartItems.length > 0 && <footer className="retail-checkout-footer"><div><small>{step === 'cart' ? 'Subtotal' : 'Total aproximado'}</small><strong>{money(step === 'cart' ? discountedProductTotal : approximateTotalAmount)}</strong></div><button type="button" className="store-button" disabled={continueDisabled} onClick={continueFlow}>{submitting ? 'Enviando…' : step === 'review' ? 'Confirmar pedido' : step === 'address' && !currentUser ? 'Iniciar sesión' : 'Continuar'}<span aria-hidden="true"> →</span></button></footer>}
+        {cartItems.length > 0 && <footer className="retail-checkout-footer"><div><small>{step === 'cart' ? 'Subtotal' : 'Total aproximado'}</small><strong>{money(step === 'cart' ? discountedProductTotal : approximateTotalAmount)}</strong></div><button type="button" className="store-button" disabled={continueDisabled} onClick={continueFlow}>{submitting ? 'Enviando…' : step === 'review' ? (bac ? 'Confirmar y pagar' : 'Confirmar pedido') : step === 'address' && !currentUser ? 'Iniciar sesión' : 'Continuar'}<span aria-hidden="true"> →</span></button></footer>}
       </section>
     </div>
   );

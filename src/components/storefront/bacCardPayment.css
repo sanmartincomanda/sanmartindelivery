@@ -1,0 +1,36 @@
+/* BAC card payment (BacCardPayment.jsx). Only .bac-* classes: nothing else in the store changes. */
+.bac-sheet .bac-content { display: grid; gap: 16px; }
+.bac-sheet .bac-content > h1 { margin: 0; }
+.bac-loading { margin: 0; padding: 56px 0; text-align: center; font-size: 15px; color: var(--retail-muted, #586875); }
+.bac-summary { padding: 14px 16px; border: 1px solid var(--retail-line, #e1e6e9); border-radius: 9px; background: #fff; }
+.bac-summary > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.bac-summary span { font-size: 13px; color: var(--retail-muted, #586875); }
+.bac-summary strong { font-size: 20px; color: var(--retail-ink, #142c3c); white-space: nowrap; }
+.bac-summary p { margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: var(--retail-muted, #586875); }
+.bac-frame { display: block; width: 100%; height: 62vh; min-height: 520px; border: 1px solid var(--retail-line, #e1e6e9); border-radius: 9px; background: #fff; }
+.bac-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--retail-muted, #586875); }
+.bac-actions { display: grid; gap: 10px; }
+.bac-result { display: grid; justify-items: center; gap: 12px; padding: 24px 0; text-align: center; }
+.bac-result h1 { margin: 0; font-size: 22px; line-height: 1.2; }
+.bac-result p { max-width: 36ch; margin: 0 0 8px; font-size: 14px; line-height: 1.5; color: var(--retail-muted, #586875); }
+.bac-result .store-button { width: 100%; max-width: 340px; }
+.bac-mark { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; }
+.bac-mark svg { width: 28px; height: 28px; }
+.bac-mark-ok { background: #e8f5ee; color: #146c43; }
+.bac-mark-error { background: #fdecec; color: #b42318; }
+.bac-mark-wait { background: #eaf0fd; color: var(--retail-blue, #0044c5); }
+.bac-order-note { margin: 12px 0; padding: 12px 14px; border-left: 3px solid #abc2f0; border-radius: 3px; background: #f3f6fc; font-size: 13px; color: #344d66; }
+.bac-order-note strong { display: block; font-size: 14px; color: var(--retail-ink, #142c3c); }
+.bac-order-note p { margin: 4px 0 0; line-height: 1.45; }
+.bac-order-note .bac-actions { margin-top: 12px; }
+.bac-order-waiting { border-left-color: var(--retail-action-red, #d60917); background: #fff6f6; }
+.bac-reserve-notice strong { display: block; color: var(--retail-ink, #142c3c); }
+.bac-reserve-notice p { margin: 6px 0 0; }
+.storefront-retail .retail-option:disabled { opacity: .55; cursor: not-allowed; }
+/* The overlay is a grid sized by its content: give the sheet the full width
+   on phones and the checkout's width on larger screens, whatever the phase. */
+html body .store-shell.storefront-retail .store-sheet-overlay.bac-sheet-overlay { grid-template-columns: minmax(0, 1fr) !important; }
+@media (min-width: 700px) {
+  html body .store-shell.storefront-retail .bac-sheet-overlay .store-sheet.bac-sheet { justify-self: center; max-width: 760px !important; }
+}
+.storefront-retail .bac-sheet .retail-screen-header > span { width: auto; min-width: 50px; white-space: nowrap; }

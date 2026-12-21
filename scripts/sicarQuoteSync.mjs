@@ -65,6 +65,11 @@ const isFirebasePermissionDeniedError = (error) =>
 const normalizePaymentMethodLabel = (value = '') => {
   const normalized = removeTextAccents(value || '');
 
+  // Before "tarjeta": a BAC online card is not paid with the POS on delivery.
+  if (normalized.replace(/\s+/g, ' ').trim() === 'tarjeta en linea bac') {
+    return 'TARJETA EN LINEA BAC';
+  }
+
   if (normalized.includes('efectivo')) {
     return 'EFECTIVO';
   }

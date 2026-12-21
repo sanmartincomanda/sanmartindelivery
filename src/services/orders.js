@@ -1,4 +1,4 @@
-import { endAt, equalTo, get, limitToLast, onValue, orderByChild, query, ref, runTransaction, startAt, update } from 'firebase/database';
+import { endAt, equalTo, get, limitToLast, onValue, orderByChild, query, ref, runTransaction, serverTimestamp, startAt, update } from 'firebase/database';
 import { database } from '../firebase.js';
 import { captureStoreOrderSource } from './storeOrderSource.js';
 import { getDiscountedProductLines } from './orderProductDiscount.js';
@@ -31,6 +31,7 @@ import {
   buildOriginalOrderRecord,
   ORDER_ORIGINALS_PATH,
 } from './orderArchive.js';
+import { BAC_ONLINE_PAYMENT, BAC_PAYMENT_HOLD, isBacOnlinePayment, isBacPaymentHeld } from './bacPaymentCore.js';
 
 export const ORDER_LIMIT_PER_DAY = 10000;
 export const MANUAL_CHANNEL = 'manual';
@@ -88,6 +89,11 @@ const removeTextAccents = (value) =>
 
 const normalizePaymentMethodLabel = (value = '') => {
   const normalized = removeTextAccents(value || '');
+
+  // Before "tarjeta": a BAC online card is not paid with the POS on delivery.
+  if (isBacOnlinePayment(value)) {
+    return BAC_ONLINE_PAYMENT;
+  }
 
   if (normalized.includes('efectivo')) {
     return 'EFECTIVO';
@@ -439,6 +445,11 @@ const mapOrdersSnapshot = (snapshot) =>
     ...value,
   }));
 
+// Staff screens (Comanda, Cocina, Ruta): an order waiting for the BAC card, or
+// cancelled because it was never paid, is not for the store to prepare.
+const mapStaffOrdersSnapshot = (snapshot) =>
+  mapOrdersSnapshot(snapshot).filter((order) => !isBacPaymentHeld(order));
+
 export const sortOrdersByDateAndNumber = (orders = []) =>
   [...orders].sort((left, right) => {
     const dateDiff = String(right.fecha || '').localeCompare(String(left.fecha || ''));
@@ -453,7 +464,7 @@ export const subscribeOrdersForDate = (date, onData, onError) =>
   onValue(
     query(ref(database, 'orders'), orderByChild('fecha'), equalTo(String(date || '').trim())),
     (snapshot) => {
-      onData(sortOrdersByDateAndNumber(mapOrdersSnapshot(snapshot)));
+      onData(sortOrdersByDateAndNumber(mapStaffOrdersSnapshot(snapshot)));
     },
     onError
   );
@@ -462,7 +473,7 @@ export const subscribeRouteSanMartinCarryover = (todayKey, onData, onError) =>
   onValue(
     query(ref(database, 'orders'), orderByChild('fecha'), endAt(String(todayKey || '').trim())),
     (snapshot) => {
-      onData(sortOrdersByDateAndNumber(getCarryoverRouteSanMartinOrders(mapOrdersSnapshot(snapshot), todayKey)));
+      onData(sortOrdersByDateAndNumber(getCarryoverRouteSanMartinOrders(mapStaffOrdersSnapshot(snapshot), todayKey)));
     },
     onError
   );
@@ -478,7 +489,7 @@ export const subscribeOrdersForBranch = (branchId, onData, onError, date = '') =
   return onValue(
     query(ref(database, 'orders'), orderByChild('storeBranchId'), equalTo(cleanBranchId)),
     (snapshot) => {
-      const orders = sortOrdersByDateAndNumber(mapOrdersSnapshot(snapshot));
+      const orders = sortOrdersByDateAndNumber(mapStaffOrdersSnapshot(snapshot));
       onData(cleanDate ? orders.filter((order) => String(order.fecha || '') === cleanDate) : orders);
     },
     onError
@@ -637,6 +648,9 @@ export async function createOrder(payload, options = {}) {
     : formatOrderNumber(id, storeBranchId);
   const shouldQueueSicarQuote =
     channel === STORE_CHANNEL || (channel === MANUAL_CHANNEL && normalizedItems.length > 0);
+  // A BAC card order waits for the card: the server sends it to the kitchen
+  // and queues the SICAR quote once the bank authorizes it (bacPaymentCore.js).
+  const waitsForCard = channel === STORE_CHANNEL && isBacOnlinePayment(payload.metodoPago);
   const deliveryFee = pickupOrder || routeSanMartinOrder ? 0 : Math.max(0, Number(payload.deliveryFee || 0));
   const deliveryFeeOriginal = pickupOrder || routeSanMartinOrder
     ? 0
@@ -745,7 +759,7 @@ export async function createOrder(payload, options = {}) {
     total,
     totalAproximado: shouldQueueSicarQuote,
     estado: 'Pendiente',
-    metodoPago: String(payload.metodoPago || 'Efectivo').trim() || 'Efectivo',
+    metodoPago: waitsForCard ? BAC_ONLINE_PAYMENT : String(payload.metodoPago || 'Efectivo').trim() || 'Efectivo',
     cambioPara: String(payload.cambioPara || '').trim(),
     fecha,
     id,
@@ -783,6 +797,7 @@ export async function createOrder(payload, options = {}) {
     timestampIngresoMs: createdAt,
     justAdded: true,
     timestamp: createdAt,
+    ...(waitsForCard ? { paymentHold: BAC_PAYMENT_HOLD } : {}),
   };
 
   if (shouldQueueSicarQuote) {
@@ -818,7 +833,8 @@ export async function createOrder(payload, options = {}) {
     orderRecord.routeConfigRevision = authorization.revision;
   }
   const updates = {
-    [`orders/${orderKey}`]: orderRecord,
+    // The 30 minutes to pay count from the server's clock, not the phone's.
+    [`orders/${orderKey}`]: waitsForCard ? { ...orderRecord, paymentHoldSince: serverTimestamp() } : orderRecord,
     [`${ORDER_ORIGINALS_PATH}/${fecha}/${orderKey}`]: buildOriginalOrderRecord(
       orderKey,
       orderRecord,
@@ -849,7 +865,7 @@ export async function createOrder(payload, options = {}) {
     updates[`storeUsers/${storeUserKey}/welcomeCoupon`] = welcomeCouponReservation;
   }
 
-  if (shouldQueueSicarQuote) {
+  if (shouldQueueSicarQuote && !waitsForCard) {
     updates[`${SICAR_QUOTE_QUEUE_PATH}/${orderKey}`] = {
       orderKey,
       fecha,
@@ -874,5 +890,6 @@ export async function createOrder(payload, options = {}) {
   return {
     firebaseKey: orderKey,
     ...orderRecord,
+    ...(waitsForCard ? { paymentHoldSince: createdAt } : {}),
   };
 }

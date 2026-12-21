@@ -4,6 +4,8 @@
 //   config   customer  is BAC available for me, and with what margin
 //   start    customer  reserve on the hosted page { orderKey }
 //   status   customer of the order or staff { orderKey }
+//   switch_method  customer  pay another way while the card is not authorized
+//            { orderKey, method: TARJETA | LINK DE PAGO | EFECTIVO }
 //   capture  staff     charge the final weighed total { orderKey }
 //   void     staff when the order is cancelled; admins any time with a reason
 //   refund   admin     { orderKey, reason, amount? }
@@ -22,6 +24,7 @@ import {
   requireAdmin,
   resolveBacPayment,
   startBacPayment,
+  switchBacPaymentMethod,
   verifyBacPayment,
   voidBacPayment,
 } from './_shared/bacPayments.mjs';
@@ -49,7 +52,7 @@ export const handler = async (event) => {
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail('Solicitud invalida.', 400, 'INVALID_BODY');
     const action = String(body.action || '');
-    if (!['config', 'start', 'status', 'capture', 'void', 'refund', 'verify', 'resolve'].includes(action)) {
+    if (!['config', 'start', 'status', 'switch_method', 'capture', 'void', 'refund', 'verify', 'resolve'].includes(action)) {
       fail('Accion invalida.', 400, 'INVALID_ACTION');
     }
 
@@ -69,7 +72,11 @@ export const handler = async (event) => {
         available: isBacConfigured() && isAvailableFor(settings, uid),
         marginPercent: settings.marginPercent,
         maxScheduleDays: settings.maxScheduleDays,
+        windowMinutes: settings.cardWindowMinutes,
       }, headers);
+    }
+    if (action === 'switch_method') {
+      return jsonResponse(200, await switchBacPaymentMethod({ database, uid, orderKey, method: body.method }), headers);
     }
     if (action === 'status') {
       return jsonResponse(200, await readPaymentFor(database, uid, orderKey), headers);

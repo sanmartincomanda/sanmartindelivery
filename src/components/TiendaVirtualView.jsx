@@ -244,6 +244,16 @@ import '../styles/storefrontRetail.css';
 import '../styles/storefrontEditorial.css';
 import '../styles/storefrontInteractions.css';
 import './storefront/retailProfile.css';
+import { BacCardSheet, BacOrderPayment } from './storefront/BacCardPayment';
+import {
+  BAC_ONLINE_PAYMENT,
+  bacManaguaDate,
+  bacScheduleAllowed,
+  computeBacReserve,
+  isBacOnlinePayment,
+  isBacPaymentWaiting,
+} from '../services/bacPaymentCore';
+import { fetchBacAvailability } from '../services/bacPayments';
 
 const LOGO_PATH = '/tienda/branding/logo-mark.svg';
 const PRODUCT_PLACEHOLDER_PATH = '/tienda/branding/product-placeholder.svg';
@@ -321,6 +331,8 @@ const resolveStoreLoginCredentials = (value = '') => {
 const normalizeCheckoutPayment = (value) => {
   const cleanValue = String(value || '').trim().toUpperCase();
 
+  // Before TARJETA: the BAC online card is not the POS on delivery.
+  if (isBacOnlinePayment(cleanValue)) return BAC_ONLINE_PAYMENT;
   if (cleanValue.includes('EFECTIVO')) return 'EFECTIVO';
   if (cleanValue.includes('TRANSFER')) return 'TRANSFERENCIA';
   if (cleanValue.includes('LINK')) return 'LINK DE PAGO';
@@ -346,6 +358,11 @@ const getPaymentMeta = (payment) => {
       icon: 'link',
       title: 'Poket',
       detail: 'Link de pago seguro',
+    },
+    [BAC_ONLINE_PAYMENT]: {
+      icon: 'card',
+      title: 'Tarjeta en línea',
+      detail: 'Visa, Mastercard o Amex con BAC',
     },
     EFECTIVO: {
       icon: 'cash',
@@ -1150,6 +1167,17 @@ const getCustomerStatusMetaV2 = (order = {}) => {
     };
   }
 
+  if (isBacPaymentWaiting(order)) {
+    return {
+      accent: '#b45309',
+      soft: '#fffbeb',
+      visual: 'prep',
+      label: 'Esperando tu tarjeta',
+      message: 'Tu pedido pasa a la tienda cuando tu banco autorice la tarjeta.',
+      progress: 0,
+    };
+  }
+
   if (statusKey === 'entregado') {
     return {
       accent: '#16a34a',
@@ -1491,6 +1519,9 @@ export default function TiendaVirtualView({
   const [submitting, setSubmitting] = useState(false);
   const [createdOrder, setCreatedOrder] = useState(null);
   const [orderSuccessOpen, setOrderSuccessOpen] = useState(false);
+  // BAC card payments: shown only when the server says this customer can use them.
+  const [bacAvailability, setBacAvailability] = useState({ available: false, userKey: '', checkedAt: 0 });
+  const [bacSheet, setBacSheet] = useState(null);
   const [rewardsOpen, setRewardsOpen] = useState(false);
   const [rewardDefinitions, setRewardDefinitions] = useState({});
   const [rewardSettings, setRewardSettings] = useState(DEFAULT_STORE_REWARD_SETTINGS);
@@ -3219,6 +3250,31 @@ export default function TiendaVirtualView({
     [deliveryFeeAmount, discountedProductTotal]
   );
   const deliveryFreeActive = Boolean(deliveryQuote?.available && deliveryQuote?.deliveryFree) && !pickupFlow;
+  useEffect(() => {
+    if (isDashboard || !checkoutOpen || !currentUser?.key) return undefined;
+    if (bacAvailability.userKey === currentUser.key && Date.now() - bacAvailability.checkedAt < 10 * 60 * 1000) return undefined;
+    let active = true;
+    fetchBacAvailability().then((result) => {
+      if (active) setBacAvailability({ ...result, userKey: currentUser.key, checkedAt: Date.now() });
+    });
+    return () => { active = false; };
+  }, [bacAvailability.checkedAt, bacAvailability.userKey, checkoutOpen, currentUser?.key, isDashboard]);
+  const bacCheckout = useMemo(() => {
+    if (isDashboard || bacAvailability.available !== true || !currentUser?.key || bacAvailability.userKey !== currentUser.key) {
+      return null;
+    }
+    const slotDate = routeSanMartinFlow ? routeSlots.find((slot) => slot.id === routeSlotId)?.deliveryDate : '';
+    return {
+      maxScheduleDays: bacAvailability.maxScheduleDays,
+      scheduleOk: bacScheduleAllowed(slotDate, bacManaguaDate(), bacAvailability.maxScheduleDays),
+      reserve: computeBacReserve({ total: approximateTotalAmount, items: checkoutCartItems }, bacAvailability.marginPercent),
+    };
+  }, [approximateTotalAmount, bacAvailability, checkoutCartItems, currentUser?.key, isDashboard, routeSanMartinFlow, routeSlotId, routeSlots]);
+  useEffect(() => {
+    if (!bacCheckout && isBacOnlinePayment(customer.metodoPago)) {
+      setCustomer((current) => ({ ...current, metodoPago: STORE_CASH_PAYMENT }));
+    }
+  }, [bacCheckout, customer.metodoPago]);
   const deliveryOriginalFeeAmount = useMemo(() => {
     if (!deliveryQuote?.available || deliveryQuote.isPickup) {
       return 0;
@@ -4304,6 +4360,20 @@ export default function TiendaVirtualView({
     }
   };
 
+  // Opened right after creating a BAC order, or from the order card to pay or
+  // switch method. Leaving it shows the order, which keeps the same options.
+  const openBacPayment = useCallback((order, mode = 'pay') => {
+    if (order?.firebaseKey) setBacSheet({ order, mode });
+  }, []);
+  const closeBacSheet = (reason) => {
+    const order = bacSheet?.order;
+    setBacSheet(null);
+    if (!order || reason === 'home' || isDashboard) return;
+    setOrdersOpen(false);
+    setMobileNavSection('activity');
+    setRetailOrderId(String(order.firebaseKey || order.id));
+  };
+
   const acceptPendingOrderUpdate = () => {
     if (!pendingOrderUpdateReview) {
       return;
@@ -4596,6 +4666,16 @@ export default function TiendaVirtualView({
       alert(`Ruta San Martin requiere ${formatCurrency(ROUTE_SAN_MARTIN_MINIMUM_CORDOBAS)} en productos despues de descuentos.`);
       return;
     }
+    if (isBacOnlinePayment(normalizeCheckoutPayment(customer.metodoPago))) {
+      if (!bacCheckout) {
+        alert('El pago con tarjeta en linea no esta disponible ahora. Elegi otro metodo de pago.');
+        return;
+      }
+      if (!bacScheduleAllowed(routeSchedule?.deliveryDate, bacManaguaDate(), bacCheckout.maxScheduleDays)) {
+        alert(`La tarjeta en linea es para entregas de hoy a ${bacCheckout.maxScheduleDays} dias. Elegi otra fecha u otro metodo de pago.`);
+        return;
+      }
+    }
 
     let checkoutFirstOrderEligibility = firstOrderEligibility;
     if (firstOrderCampaign) {
@@ -4876,7 +4956,12 @@ export default function TiendaVirtualView({
       setSelectedRewardRedemption(null);
       setSelectedFirstOrderGift(null);
       setFirstOrderEligibility({ eligible: false, reason: 'order_created' });
-      setOrderSuccessOpen(true);
+      if (isBacPaymentWaiting(order)) {
+        // The order waits for the card: the bank's page opens instead of the confirmation.
+        setBacSheet({ order, mode: 'pay' });
+      } else {
+        setOrderSuccessOpen(true);
+      }
     } catch (error) {
       console.error('Error creando pedido virtual:', error);
       if (reservedFirstOrderReward?.reservationId && !createdOrderKey) {
@@ -10086,6 +10171,7 @@ export default function TiendaVirtualView({
             orders={customerOrdersLastThreeMonths}
             createdOrder={createdOrder}
             onCancelOrder={cancelCustomerOrder}
+            onBacPayment={openBacPayment}
             selectedOrderId={retailOrderId}
             filter={retailActivityFilter}
             onFilterChange={setRetailActivityFilter}
@@ -10480,6 +10566,7 @@ export default function TiendaVirtualView({
           couponMessage={couponMessage}
           approximateTotalAmount={approximateTotalAmount}
           discountedProductTotal={discountedProductTotal}
+          bacCheckout={bacCheckout}
           deliveryQuote={deliveryQuote}
           deliverySummary={deliverySummary}
           deliveryFeeAmount={deliveryFeeAmount}
@@ -10544,6 +10631,7 @@ export default function TiendaVirtualView({
           orders={customerOrders}
           createdOrder={createdOrder}
           onCancelOrder={cancelCustomerOrder}
+          onBacPayment={isDashboard ? undefined : (order, mode) => { setOrdersOpen(false); openBacPayment(order, mode); }}
           onClose={() => setOrdersOpen(false)}
         />
       )}
@@ -10737,6 +10825,19 @@ export default function TiendaVirtualView({
         onClose={() => setCartCoverageNotice(null)}
       />}
       {orderSuccessOpen && <OrderSuccessSheet retail={!isDashboard} onClose={dismissOrderSuccess} />}
+      {bacSheet && <BacCardSheet
+        key={`${bacSheet.order.firebaseKey}-${bacSheet.mode}`}
+        order={bacSheet.order}
+        mode={bacSheet.mode}
+        switchChoices={STORE_PAYMENT_OPTIONS.map((value) => {
+          const meta = getPaymentMeta(value);
+          return { ...meta, iconNode: meta.value === 'LINK DE PAGO' ? <PoketLogo size={28} inverted={false} /> : <StoreCheckoutIcon name={meta.icon} /> };
+        })}
+        Back={StoreBackButton}
+        money={formatCurrency}
+        onClose={closeBacSheet}
+        onFinished={() => closeBacSheet('finished')}
+      />}
     </div>
     </RetailHomeContext.Provider>
   );
@@ -12739,7 +12840,7 @@ function StoreMobileCategoriesPage({ categories, counts, activeCategory, onSelec
   );
 }
 
-function StoreMobileActivityPage({ currentUser, orders, createdOrder, onCancelOrder, selectedOrderId, onSelectOrder, onOrderBack, filter: controlledFilter, onFilterChange }) {
+function StoreMobileActivityPage({ currentUser, orders, createdOrder, onCancelOrder, onBacPayment, selectedOrderId, onSelectOrder, onOrderBack, filter: controlledFilter, onFilterChange }) {
   const [localFilter, setLocalFilter] = useState('active');
   const filter = controlledFilter || localFilter;
   const setFilter = onFilterChange || setLocalFilter;
@@ -12752,7 +12853,7 @@ function StoreMobileActivityPage({ currentUser, orders, createdOrder, onCancelOr
   if (selectedOrder) return (
     <section className="store-mobile-app-page retail-order-screen">
       <div className="retail-catalog-heading"><StoreBackButton onClick={onOrderBack} label="Actividad" withHome={false} /><h1>Tu pedido</h1></div>
-      <OrderStatusCard order={selectedOrder} currentUser={currentUser} onCancelOrder={onCancelOrder} highlight />
+      <OrderStatusCard order={selectedOrder} currentUser={currentUser} onCancelOrder={onCancelOrder} onBacPayment={onBacPayment} highlight />
     </section>
   );
   const visible = filter === 'active' ? active : previous;
@@ -13098,6 +13199,7 @@ function CheckoutSheet(props) {
   couponMessage,
   approximateTotalAmount,
   discountedProductTotal,
+  bacCheckout = null,
   deliveryQuote,
   deliverySummary,
   deliveryFeeAmount,
@@ -13174,7 +13276,14 @@ function CheckoutSheet(props) {
       detail: selectedBranch?.id === 'granada' ? 'Envío gratis · desde Granada' : 'Solo desde Granada',
     },
   ].filter((choice) => choice.value !== ORDER_FULFILLMENT_ROUTE_SAN_MARTIN || isRouteSanMartinEnabled(selectedBranch));
-  const paymentChoices = STORE_PAYMENT_OPTIONS.map(getPaymentMeta);
+  // The BAC card only shows when the server offers it to this customer.
+  const paymentChoices = [
+    ...(bacCheckout ? [{
+      ...getPaymentMeta(BAC_ONLINE_PAYMENT),
+      ...(bacCheckout.scheduleOk ? {} : { disabled: true, detail: `Solo para entregas de hoy a ${bacCheckout.maxScheduleDays} días` }),
+    }] : []),
+    ...STORE_PAYMENT_OPTIONS.map(getPaymentMeta),
+  ];
   const showWelcomeCouponCard =
     welcomeCoupon &&
     welcomeCoupon.coupon &&
@@ -13211,7 +13320,8 @@ function CheckoutSheet(props) {
   if (props.retail) return <RetailCheckout {...props}
     model={{ pickupFlow, routeSanMartinFlow, selectedRouteSlot, routeMinimumShortfall, paymentValue,
       canSubmitDelivery, storeClosed, rewardCartPreview, deliveryChoices, paymentChoices,
-      showWelcomeCouponCard, welcomeCouponCanApply, welcomeCouponIsApplied }}
+      showWelcomeCouponCard, welcomeCouponCanApply, welcomeCouponIsApplied,
+      bac: paymentValue === BAC_ONLINE_PAYMENT ? bacCheckout : null }}
     ui={{ money: formatCurrency, formatQuantity: formatStoreQuantity, discountLabel: getStoreDiscountBenefitLabel,
       hasLocation, autofillAddress: shouldAutofillAddress, Back: StoreBackButton, Icon: StoreCheckoutIcon,
       QuantityInput, LocationCaptureBlock, SlotPicker: RouteSanMartinSlotPicker,
@@ -14429,7 +14539,7 @@ function OrderUpdateReviewModal({ order, currentUser, onAccept, onReject }) {
   return createPortal(modalContent, document.body);
 }
 
-function OrdersSheet({ currentUser, orders, createdOrder, onCancelOrder, onClose }) {
+function OrdersSheet({ currentUser, orders, createdOrder, onCancelOrder, onBacPayment, onClose }) {
   const [showPreviousOrders, setShowPreviousOrders] = useState(false);
   const listedOrders = Array.isArray(orders) ? orders : [];
   const activeOrder = resolveActiveStoreCustomerOrder(listedOrders, createdOrder);
@@ -14460,6 +14570,7 @@ function OrdersSheet({ currentUser, orders, createdOrder, onCancelOrder, onClose
               currentUser={currentUser}
               highlight
               onCancelOrder={onCancelOrder}
+              onBacPayment={onBacPayment}
             />
           </>
         ) : (
@@ -14486,6 +14597,7 @@ function OrdersSheet({ currentUser, orders, createdOrder, onCancelOrder, onClose
                     key={order.firebaseKey || order.id}
                     order={order}
                     currentUser={currentUser}
+                    onBacPayment={onBacPayment}
                   />
                 ))}
               </div>
@@ -14556,7 +14668,7 @@ function StoreOrderStatusVisual({ type = 'prep', compact = false }) {
   );
 }
 
-function OrderStatusCard({ order, currentUser, highlight = false, onCancelOrder }) {
+function OrderStatusCard({ order, currentUser, highlight = false, onCancelOrder, onBacPayment }) {
   const meta = getCustomerStatusMetaV2(order);
   const orderNumber = formatOrderNumber(order);
   const totalLabel = order?.totalAproximado === false ? 'Total actualizado' : 'Total aproximado';
@@ -14605,6 +14717,7 @@ function OrderStatusCard({ order, currentUser, highlight = false, onCancelOrder 
           <p>{meta.message}</p>
         </div>
       </div>
+      <BacOrderPayment order={order} money={formatCurrency} onPay={onBacPayment} />
       {statusKey !== 'cancelado' && (
         <ol className="retail-tracking" aria-label="Progreso del pedido">
           <li className="done"><span aria-hidden="true">✓</span>Pedido recibido</li>

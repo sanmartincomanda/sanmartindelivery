@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { deleteApp, initializeApp } from 'firebase/app';
-import { connectDatabaseEmulator, get, getDatabase, ref, remove, set, update } from 'firebase/database';
+import { connectDatabaseEmulator, get, getDatabase, ref, remove, serverTimestamp, set, update } from 'firebase/database';
 import { connectStorageEmulator, getBytes, getStorage, ref as storageRef, uploadString } from 'firebase/storage';
 
 const namespace = 'demo-security';
@@ -125,6 +125,35 @@ try {
   await allow('customer cancels their own order', update(ref(c1, MY), { estado: 'Cancelado' }));
   await deny('customer edits an order that is not theirs', update(ref(c2, MY), { estado: 'Cancelado' }));
   await allow('admin deletes an order', remove(ref(admin, `orders/${day}-GR-002`)));
+
+  // BAC card orders: created on hold with the server's clock, never queued for
+  // SICAR by the customer, and a customer cancel keeps the hold for the server.
+  const bacOrder = (extra = {}) => ({
+    storeBranchId: 'granada', estado: 'Pendiente', canal: 'tienda_virtual', cliente: 'Cliente dos',
+    storeUserKey: 'c2', metodoPago: 'TARJETA EN LINEA BAC', paymentHold: 'bac', paymentHoldSince: serverTimestamp(), ...extra,
+  });
+  const queueEntry = (key) => ({ orderKey: key, status: 'pending', storeBranchId: 'granada' });
+  const BAC1 = `${day}-GR-051`;
+  await deny('customer creates a BAC order without the hold', set(ref(c2, `orders/${BAC1}`), bacOrder({ paymentHold: null, paymentHoldSince: null })));
+  await deny('customer creates a BAC order with their own hold time', set(ref(c2, `orders/${BAC1}`), bacOrder({ paymentHoldSince: Date.now() + 3_600_000 })));
+  await deny('customer creates a BAC order with a closed hold', set(ref(c2, `orders/${BAC1}`), bacOrder({ paymentHold: 'bac_closed' })));
+  await deny('customer creates a cash order on hold', set(ref(c2, `orders/${BAC1}`), bacOrder({ metodoPago: 'EFECTIVO' })));
+  await deny('customer queues SICAR with a BAC order', update(ref(c2), {
+    [`orders/${BAC1}`]: bacOrder(),
+    [`sicarQuoteQueue/${BAC1}`]: queueEntry(BAC1),
+  }));
+  await allow('customer creates a BAC order on hold', set(ref(c2, `orders/${BAC1}`), bacOrder()));
+  await deny('customer queues SICAR for a held order later', set(ref(c2, `sicarQuoteQueue/${BAC1}`), queueEntry(BAC1)));
+  await deny('customer lifts the hold', update(ref(c2, `orders/${BAC1}`), { paymentHold: null }));
+  await deny('customer cancels and lifts the hold', update(ref(c2, `orders/${BAC1}`), { estado: 'Cancelado', paymentHold: null }));
+  await deny('customer cancels and moves the hold time', update(ref(c2, `orders/${BAC1}`), { estado: 'Cancelado', paymentHoldSince: Date.now() + 3_600_000 }));
+  await deny('customer cancels and changes the payment method', update(ref(c2, `orders/${BAC1}`), { estado: 'Cancelado', metodoPago: 'EFECTIVO' }));
+  await allow('customer cancels a held order', update(ref(c2, `orders/${BAC1}`), { estado: 'Cancelado', canceladoOrigen: 'cliente' }));
+  const CASH1 = `${day}-GR-052`;
+  await allow('customer creates a cash order and queues SICAR', update(ref(c2), {
+    [`orders/${CASH1}`]: bacOrder({ metodoPago: 'EFECTIVO', paymentHold: null, paymentHoldSince: null }),
+    [`sicarQuoteQueue/${CASH1}`]: queueEntry(CASH1),
+  }));
 
   // Order counters: each role only advances the numbering it uses.
   await allow('operator starts the Granada counter', set(ref(op, `orderCounters/${day}`), 1));

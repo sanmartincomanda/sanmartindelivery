@@ -24,8 +24,22 @@
 // integrations; the transaction lookup (`verify`) only records what Powertranz
 // returns until its format is confirmed in staging.
 import crypto from 'node:crypto';
+import {
+  BAC_DEFAULT_MARGIN_PERCENT,
+  BAC_DEFAULT_MAX_SCHEDULE_DAYS,
+  BAC_ONLINE_PAYMENT,
+  BAC_ORDER_WINDOW_MINUTES,
+  BAC_PAYMENT_HOLD,
+  BAC_PAYMENT_HOLD_CLOSED,
+  BAC_SWITCH_METHODS,
+  bacOrderDeadline,
+  computeBacReserve,
+  isBacOnlinePayment,
+  roundBacMoney,
+} from '../../../src/services/bacPaymentCore.js';
+import { releaseFirstOrderRewardOfCancelledOrder } from '../first-order-reward.mjs';
 
-export const BAC_ONLINE_PAYMENT = 'TARJETA EN LINEA BAC';
+export { BAC_ONLINE_PAYMENT, isBacOnlinePayment };
 
 export const BAC_PATHS = {
   payments: 'storePayments/bac',
@@ -34,13 +48,14 @@ export const BAC_PATHS = {
   orders: 'orders',
   userRoles: 'userRoles',
   storeUsers: 'storeUsers',
+  sicarQueue: 'sicarQuoteQueue',
 };
 
 export const BAC_DEFAULTS = Object.freeze({
   enabled: false,
-  marginPercent: 10,
-  maxScheduleDays: 3,
-  cardWindowMinutes: 30,
+  marginPercent: BAC_DEFAULT_MARGIN_PERCENT,
+  maxScheduleDays: BAC_DEFAULT_MAX_SCHEDULE_DAYS,
+  cardWindowMinutes: BAC_ORDER_WINDOW_MINUTES,
   captureWindowHours: 96,
   captureWarningHours: 72,
   maxStartsPerOrder: 5,
@@ -54,12 +69,6 @@ const POWERTRANZ_BASE = {
 
 const DEFAULT_RESPONSE_URL = 'https://tienda.sanmartinsr.com/.netlify/functions/bac-payment-response';
 const DEFAULT_RETURN_ORIGIN = 'https://tienda.sanmartinsr.com';
-
-const WEIGHT_UNITS = new Set([
-  'lb', 'lbs', 'libra', 'libras', 'kg', 'kgs', 'kilo', 'kilos', 'kilogramo', 'kilogramos',
-  'oz', 'onza', 'onzas', 'g', 'gr', 'gramo', 'gramos',
-]);
-const DELIVERY_SERVICE_ITEM_CODES = new Set(['00171', '00172', '00247', '00248', '00249']);
 
 // Payment states. `verifying` means Powertranz did not answer a financial call;
 // an admin resolves it after checking the Powertranz portal.
@@ -92,7 +101,7 @@ export const fail = (message, statusCode = 400, code = 'BAC_PAYMENT_ERROR') => {
   throw error;
 };
 
-export const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+export const roundMoney = roundBacMoney;
 
 const normalizeText = (value) =>
   String(value || '')
@@ -101,8 +110,6 @@ const normalizeText = (value) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\s+/g, ' ');
-
-export const isBacOnlinePayment = (value) => normalizeText(value).toUpperCase() === BAC_ONLINE_PAYMENT;
 
 export const isSafeKey = (value) => /^[A-Za-z0-9_-]{1,120}$/.test(String(value || ''));
 
@@ -227,33 +234,7 @@ const ptzSummary = (data = {}) => ({
 // ---------------------------------------------------------------------------
 // Amounts.
 
-const isWeighedItem = (item = {}) => {
-  const code = String(item?.codigo ?? item?.code ?? '').trim();
-  const sourceType = normalizeText(item?.sourceType);
-  if (DELIVERY_SERVICE_ITEM_CODES.has(code) || sourceType === 'delivery' || sourceType === 'reward') return false;
-  return WEIGHT_UNITS.has(normalizeText(item?.unidad ?? item?.unit));
-};
-
-const itemAmount = (item = {}) => {
-  const subtotal = Number(item?.subtotal);
-  if (Number.isFinite(subtotal)) return subtotal;
-  return Number(item?.cantidad ?? item?.quantity ?? 0) * Number(item?.precioUnitario ?? item?.price ?? 0);
-};
-
-export const computeReserve = (order = {}, settings = BAC_DEFAULTS) => {
-  const estimatedTotal = roundMoney(order.total);
-  const items = Array.isArray(order.items) ? order.items : Object.values(order.items || {});
-  const weighedSubtotal = roundMoney(items.filter(isWeighedItem).reduce((sum, item) => sum + Math.max(0, itemAmount(item)), 0));
-  const marginPercent = Number(settings.marginPercent);
-  const marginAmount = roundMoney((weighedSubtotal * marginPercent) / 100);
-  return {
-    estimatedTotal,
-    weighedSubtotal,
-    marginPercent,
-    marginAmount,
-    reservedAmount: roundMoney(estimatedTotal + marginAmount),
-  };
-};
+export const computeReserve = (order = {}, settings = BAC_DEFAULTS) => computeBacReserve(order, settings.marginPercent);
 
 export const managuaDate = (now = Date.now()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Managua', year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -335,6 +316,190 @@ const transition = async (database, orderKey, from, to, patch = {}, guard = () =
 };
 
 // ---------------------------------------------------------------------------
+// The order hold (see src/services/bacPaymentCore.js). While the card is not
+// authorized the order has `paymentHold: 'bac'`: the kitchen does not see it
+// and it has no SICAR queue entry. Lifting the hold does what creating the
+// order does for the other payment methods.
+
+const SWITCH_METHOD_LABELS = { TARJETA: 'POS / TARJETA', 'LINK DE PAGO': 'LINK DE PAGO', EFECTIVO: 'EFECTIVO' };
+
+const managuaTime = (now) =>
+  new Intl.DateTimeFormat('es-NI', { timeZone: 'America/Managua', hour: '2-digit', minute: '2-digit' }).format(new Date(now));
+
+const sicarQueueEntry = (orderKey, order, now) => ({
+  orderKey,
+  fecha: order.fecha,
+  id: order.id,
+  orderNumber: order.orderNumber,
+  orderPrefix: order.orderPrefix || '',
+  canal: order.canal,
+  status: 'pending',
+  requestedAt: now,
+  requestedAtIso: new Date(now).toISOString(),
+  attempts: 0,
+  appOrderNumber: order.id,
+  appOrderCode: order.orderNumber,
+  storeBranchId: order.storeBranchId || '',
+  storeBranchCode: order.storeBranchCode || '',
+  storeBranchName: order.storeBranchName || '',
+});
+
+const holdReleaseUpdates = (orderKey, order, now, reason) => {
+  const base = `${BAC_PATHS.orders}/${orderKey}`;
+  return {
+    [`${base}/paymentHold`]: null,
+    [`${base}/paymentHoldReleasedAt`]: now,
+    [`${base}/paymentHoldReleaseReason`]: reason,
+    // Same as a new order: the kitchen plays its sound.
+    [`${base}/justAdded`]: true,
+    [`${base}/timestamp`]: now,
+    ...(order.sicarQuote ? {
+      [`${base}/sicarQuote/queuedAt`]: new Date(now).toISOString(),
+      [`${BAC_PATHS.sicarQueue}/${orderKey}`]: sicarQueueEntry(orderKey, order, now),
+    } : {}),
+  };
+};
+
+// Lifts the hold once the card is authorized. Returns false when there is
+// nothing to lift (already lifted, closed, or the order was cancelled: the
+// sweep then voids the authorization).
+export const releaseBacHold = async ({ database, orderKey, now = Date.now(), reason = 'authorized' }) => {
+  const order = await readOrder(database, orderKey);
+  if (!order || order.paymentHold !== BAC_PAYMENT_HOLD || isCancelledOrder(order)) return false;
+  await database.ref().update(holdReleaseUpdates(orderKey, order, now, reason));
+  return true;
+};
+
+// The customer pays another way: the order goes to the kitchen with the new
+// method and the card attempt, if any, stops being payable.
+export const switchBacPaymentMethod = async ({ database, uid, orderKey, method, now = Date.now() }) => {
+  if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
+  const nextMethod = String(method || '').trim().toUpperCase();
+  if (!BAC_SWITCH_METHODS.includes(nextMethod)) fail('Elige un metodo de pago valido.', 400, 'INVALID_METHOD');
+
+  const release = await acquireLock(database, orderKey, now);
+  try {
+    const order = await readOrder(database, orderKey);
+    if (!order || order.storeUserKey !== uid) fail('No encontramos tu pedido.', 404, 'ORDER_NOT_FOUND');
+    if (!isBacOnlinePayment(order.metodoPago) || order.paymentHold !== BAC_PAYMENT_HOLD) {
+      fail('Este pedido ya no espera el pago con tarjeta.', 409, 'NOT_WAITING');
+    }
+    if (isCancelledOrder(order) || stageOf(order.estado) !== 'pendiente') fail('Este pedido ya no se puede cambiar.', 409, 'ORDER_NOT_PAYABLE');
+
+    const payment = await readPayment(database, orderKey);
+    if (payment) {
+      if ([BAC_STATUS.STARTING, BAC_STATUS.AWAITING_CARD].includes(payment.status)) {
+        const moved = await transition(database, orderKey, [payment.status], BAC_STATUS.EXPIRED, { spiTokenHash: null, updatedAt: now });
+        if (!moved) fail('Tu tarjeta se esta procesando. Espera un momento.', 409, 'PAYMENT_BUSY');
+      } else if (![BAC_STATUS.START_FAILED, BAC_STATUS.DECLINED, BAC_STATUS.EXPIRED].includes(payment.status)) {
+        fail(payment.status === BAC_STATUS.AUTHORIZED
+          ? 'Tu tarjeta ya fue autorizada para este pedido.'
+          : 'Tu tarjeta se esta procesando. Espera un momento.', 409, 'PAYMENT_IN_PROGRESS');
+      }
+    }
+
+    const base = `${BAC_PATHS.orders}/${orderKey}`;
+    const pedido = String(order.pedido || '').replace(
+      /Metodo de pago: TARJETA EN LINEA BAC/g,
+      `Metodo de pago: ${SWITCH_METHOD_LABELS[nextMethod]}`,
+    );
+    await database.ref().update({
+      ...holdReleaseUpdates(orderKey, order, now, 'method_switched'),
+      [`${base}/metodoPago`]: nextMethod,
+      [`${base}/metodoPagoAnterior`]: BAC_ONLINE_PAYMENT,
+      [`${base}/metodoPagoCambiadoAt`]: now,
+      [`${base}/cambioPara`]: '',
+      ...(pedido !== String(order.pedido || '') ? { [`${base}/pedido`]: pedido } : {}),
+    });
+    if (payment) await logEvent(database, orderKey, 'method_switched', uid, { method: nextMethod }, now);
+    return { outcome: 'switched', metodoPago: nextMethod };
+  } finally {
+    await release();
+  }
+};
+
+const cancelUnpaidUpdates = (orderKey, now) => {
+  const base = `${BAC_PATHS.orders}/${orderKey}`;
+  return {
+    [`${base}/estado`]: 'Cancelado',
+    [`${base}/canceladoPor`]: 'Pago con tarjeta',
+    [`${base}/canceladoOrigen`]: 'pago_bac',
+    [`${base}/canceladoDetalle`]: `La tarjeta no se autorizo en ${BAC_ORDER_WINDOW_MINUTES} minutos`,
+    [`${base}/timestampCancelado`]: managuaTime(now),
+    [`${base}/timestampCanceladoMs`]: now,
+    [`${base}/timestampFinalizado`]: now,
+    [`${base}/timestamp`]: now,
+    [`${base}/paymentHold`]: BAC_PAYMENT_HOLD_CLOSED,
+  };
+};
+
+// Settles one held order: lifts the hold when the card was authorized (a
+// repair, if `complete` died after authorizing), closes it when the customer
+// cancelled, and cancels the order when the card window is over. The Miembro
+// Gold points and the welcome coupon come back as for any cancelled order (the
+// SICAR bridge does it when it sees "Cancelado"); the first-order gift comes
+// back here, as the store does when a customer cancels.
+export const settleBacHold = async ({ database, orderKey, order, now = Date.now() }) => {
+  if (!order || order.paymentHold !== BAC_PAYMENT_HOLD) return { outcome: 'not_held' };
+  const payment = await readPayment(database, orderKey);
+  const status = payment?.status || '';
+
+  if (isCancelledOrder(order)) {
+    if ([BAC_STATUS.STARTING, BAC_STATUS.AWAITING_CARD].includes(status)) {
+      await transition(database, orderKey, [status], BAC_STATUS.EXPIRED, { spiTokenHash: null, updatedAt: now });
+    }
+    if ([BAC_STATUS.COMPLETING, BAC_STATUS.VERIFYING, BAC_STATUS.NEEDS_REVIEW].includes(status)) return { outcome: 'waiting', reason: status };
+    // An authorized card on a cancelled order is voided by the sweep.
+    await database.ref(`${BAC_PATHS.orders}/${orderKey}/paymentHold`).set(BAC_PAYMENT_HOLD_CLOSED);
+    return { outcome: 'closed' };
+  }
+
+  if ([BAC_STATUS.AUTHORIZED, BAC_STATUS.CAPTURED].includes(status)) {
+    return { outcome: (await releaseBacHold({ database, orderKey, now, reason: 'authorized' })) ? 'released' : 'not_held' };
+  }
+
+  const deadline = bacOrderDeadline(order);
+  if (!deadline || now <= deadline) return { outcome: 'waiting', reason: 'WINDOW_OPEN' };
+  // A card page opened before the deadline keeps its own 30 minutes.
+  if ([BAC_STATUS.STARTING, BAC_STATUS.AWAITING_CARD].includes(status)) {
+    if (now - Number(payment.startedAt || 0) <= BAC_DEFAULTS.cardWindowMinutes * 60_000) return { outcome: 'waiting', reason: 'CARD_PAGE_OPEN' };
+    const moved = await transition(database, orderKey, [status], BAC_STATUS.EXPIRED, { spiTokenHash: null, updatedAt: now });
+    if (!moved) return { outcome: 'waiting', reason: 'PAYMENT_BUSY' };
+    await logEvent(database, orderKey, 'expired', 'sweep', {}, now);
+  } else if (status && ![BAC_STATUS.START_FAILED, BAC_STATUS.DECLINED, BAC_STATUS.EXPIRED].includes(status)) {
+    // completing, verifying, needs_review: a person decides.
+    return { outcome: 'waiting', reason: status };
+  }
+
+  // Cancel only if the order is still waiting, untouched since we read it.
+  let cancelled = false;
+  const result = await database.ref(`${BAC_PATHS.orders}/${orderKey}`).transaction((current) => {
+    if (current === null) return null;
+    if (current.paymentHold !== BAC_PAYMENT_HOLD || isCancelledOrder(current) || stageOf(current.estado) !== 'pendiente') {
+      cancelled = false;
+      return undefined;
+    }
+    cancelled = true;
+    const patch = cancelUnpaidUpdates(orderKey, now);
+    const next = { ...current };
+    for (const [path, value] of Object.entries(patch)) next[path.split('/').pop()] = value;
+    return next;
+  }, undefined, false);
+  if (!result.committed || !cancelled) return { outcome: 'waiting', reason: 'ORDER_CHANGED' };
+  if (payment) await logEvent(database, orderKey, 'order_cancelled_unpaid', 'sweep', {}, now);
+
+  const giftId = String(order.firstOrderReward?.reservationId || '').trim();
+  if (giftId) {
+    try {
+      await releaseFirstOrderRewardOfCancelledOrder(database, giftId);
+    } catch (error) {
+      console.warn('bac: no se pudo devolver la regalia del pedido', orderKey, error.message);
+    }
+  }
+  return { outcome: 'cancelled' };
+};
+
+// ---------------------------------------------------------------------------
 // Views.
 
 export const publicPaymentView = (payment = {}) => ({
@@ -404,7 +569,11 @@ export const startBacPayment = async ({ database, config, uid, orderKey, now = D
   if (order.canal !== 'tienda_virtual' || !isBacOnlinePayment(order.metodoPago)) {
     fail('Este pedido no se paga con tarjeta BAC.', 409, 'NOT_BAC_ORDER');
   }
-  if (stageOf(order.estado) !== 'pendiente') fail('Este pedido ya no se puede pagar con tarjeta.', 409, 'ORDER_NOT_PAYABLE');
+  if (stageOf(order.estado) !== 'pendiente' || isCancelledOrder(order)) fail('Este pedido ya no se puede pagar con tarjeta.', 409, 'ORDER_NOT_PAYABLE');
+  if (order.paymentHold !== BAC_PAYMENT_HOLD) fail('Este pedido ya no espera el pago con tarjeta.', 409, 'NOT_WAITING');
+  if (now > bacOrderDeadline(order)) {
+    fail(`El tiempo para pagar este pedido termino (${BAC_ORDER_WINDOW_MINUTES} minutos).`, 409, 'PAYMENT_WINDOW_CLOSED');
+  }
   const days = daysUntil(order.scheduledDeliveryDate, now);
   if (days !== null && days > settings.maxScheduleDays) {
     fail(`La tarjeta BAC solo se puede usar para entregas de hoy a ${settings.maxScheduleDays} dias.`, 409, 'SCHEDULE_TOO_FAR');
@@ -609,6 +778,12 @@ export const completeBacPayment = async ({ database, config, fields, now = Date.
     updatedAt: now,
   });
   await logEvent(database, post.orderKey, 'authorized', 'powertranz', { amount: payment.reservedAmount }, now);
+  try {
+    await releaseBacHold({ database, orderKey: post.orderKey, now });
+  } catch (error) {
+    // The sweep lifts it on its next run.
+    console.warn('bac: no se pudo liberar el pedido', post.orderKey, error.message);
+  }
   return { ...base, outcome: 'authorized', reservedAmount: payment.reservedAmount };
 };
 
@@ -871,17 +1046,30 @@ export const resolveBacPayment = async ({ database, orderKey, by, status, note, 
   const owned = await transition(database, orderKey, [payment.status], patch.status, patch);
   if (!owned) fail('El pago cambio mientras lo revisabas. Vuelve a abrirlo.', 409, 'PAYMENT_BUSY');
   await logEvent(database, orderKey, 'resolved', by, { operation, status: patch.status, note: cleanNote.slice(0, 300) }, now);
+  if (operation === 'authorize' && patch.status === BAC_STATUS.AUTHORIZED) await releaseBacHold({ database, orderKey, now });
   return { outcome: 'resolved', status: patch.status };
 };
 
 // ---------------------------------------------------------------------------
-// Sweep (every 15 minutes): capture what is ready, void what was cancelled,
-// expire abandoned card pages and flag what needs a person.
+// Sweep (every 15 minutes): settle held orders (lift, close or cancel after the
+// card window), capture what is ready, void what was cancelled, expire
+// abandoned card pages and flag what needs a person.
 
 export const sweepBacPayments = async ({ database, config, now = Date.now(), fetchImpl, limit = 50 }) => {
-  const summary = { captured: 0, voided: 0, expired: 0, flagged: 0, waiting: 0, errors: 0 };
+  const summary = { captured: 0, voided: 0, expired: 0, flagged: 0, waiting: 0, errors: 0, released: 0, cancelled: 0, closed: 0 };
   const byStatus = async (status) =>
     Object.entries((await database.ref(BAC_PATHS.payments).orderByChild('status').equalTo(status).limitToFirst(limit).get()).val() || {});
+
+  // Orders waiting for the card (indexed: only these few are read).
+  const held = (await database.ref(BAC_PATHS.orders).orderByChild('paymentHold').equalTo(BAC_PAYMENT_HOLD).limitToFirst(limit).get()).val() || {};
+  for (const [orderKey, order] of Object.entries(held)) {
+    try {
+      const result = await settleBacHold({ database, orderKey, order, now });
+      if (result.outcome in summary) summary[result.outcome]++;
+    } catch {
+      summary.errors++;
+    }
+  }
 
   for (const [orderKey, payment] of await byStatus(BAC_STATUS.AUTHORIZED)) {
     try {
@@ -966,11 +1154,30 @@ export const requireAdmin = async (database, uid) => {
   return role;
 };
 
-export const readPaymentFor = async (database, uid, orderKey) => {
+// For `status`: the payment as the requester may see it, and the hold. A held
+// order is settled first, so a customer who comes back after the card window
+// sees it cancelled without waiting for the sweep.
+export const readPaymentFor = async (database, uid, orderKey, now = Date.now()) => {
   if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
   const [role, order, payment] = await Promise.all([readRole(database, uid), readOrder(database, orderKey), readPayment(database, orderKey)]);
   if (!order) fail('No encontramos el pedido.', 404, 'ORDER_NOT_FOUND');
-  if (staffCanAccess(role, order)) return { payment: payment ? staffPaymentView(payment) : null };
-  if (order.storeUserKey === uid) return { payment: payment ? publicPaymentView(payment) : null };
-  fail('No encontramos el pedido.', 404, 'ORDER_NOT_FOUND');
+  const staff = staffCanAccess(role, order);
+  if (!staff && order.storeUserKey !== uid) fail('No encontramos el pedido.', 404, 'ORDER_NOT_FOUND');
+
+  let current = order;
+  let currentPayment = payment;
+  if (order.paymentHold === BAC_PAYMENT_HOLD) {
+    const settled = await settleBacHold({ database, orderKey, order, now });
+    if (!['waiting', 'not_held'].includes(settled.outcome)) {
+      [current, currentPayment] = await Promise.all([readOrder(database, orderKey), readPayment(database, orderKey)]);
+    }
+  }
+  const view = staff ? staffPaymentView : publicPaymentView;
+  return {
+    payment: currentPayment ? view(currentPayment) : null,
+    hold: current?.paymentHold || null,
+    deadline: current?.paymentHold === BAC_PAYMENT_HOLD ? bacOrderDeadline(current) : null,
+    estado: current?.estado || null,
+    cancelledBy: current?.canceladoOrigen || null,
+  };
 };

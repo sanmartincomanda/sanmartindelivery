@@ -110,7 +110,12 @@ const hpp = async (orderKey, { status = 'Y', iso = '3D0', token, transactionId }
 let orderSeq = 0;
 const baseOrder = (uid) => ({
   canal: 'tienda_virtual', storeUserKey: uid, cliente: 'Ana María Pérez', telefono: '8888-0000',
-  metodoPago: 'TARJETA EN LINEA BAC', estado: 'Pendiente', storeBranchId: 'granada', fecha: '2026-12-20', id: orderSeq,
+  metodoPago: 'TARJETA EN LINEA BAC', estado: 'Pendiente', storeBranchId: 'granada', storeBranchCode: 'granada',
+  storeBranchName: 'Carnes San Martin Granada', fecha: '2026-12-20', id: orderSeq,
+  orderNumber: `GR-${String(orderSeq).padStart(4, '0')}`, orderPrefix: 'GR',
+  paymentHold: 'bac', timestampIngresoMs: Date.now(), justAdded: true,
+  sicarQuote: { status: 'pending', appOrderNumber: orderSeq },
+  pedido: 'APLICA CUPON X: -C$10.00\n\n- 2 lb Lomo\nMetodo de pago: TARJETA EN LINEA BAC\nTotal aproximado de pedido: C$650.00',
   items: [
     { codigo: '00010', nombre: 'Lomo', unidad: 'lb', cantidad: 2, precioUnitario: 250, subtotal: 500 },
     { codigo: '00020', nombre: 'Salsa', unidad: 'unidad', cantidad: 1, precioUnitario: 100, subtotal: 100 },
@@ -158,7 +163,7 @@ try {
     assert.equal((await call('cust-a', '{not json')).status, 400);
     assert.equal((await call('cust-a', { action: 'steal' })).status, 400);
     const config = await call('cust-a', { action: 'config' });
-    assert.deepEqual(config.body, { available: true, marginPercent: 10, maxScheduleDays: 3 });
+    assert.deepEqual(config.body, { available: true, marginPercent: 10, maxScheduleDays: 3, windowMinutes: 30 });
   });
 
   await test('switched off, only the test accounts see BAC', async () => {
@@ -471,6 +476,115 @@ try {
     assert.equal((await fakeTx(key)).refunded, 640);
   });
 
+  await test('the order waits for the card: no SICAR queue until authorized, then the kitchen and SICAR get it', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    assert.equal(await val(`sicarQuoteQueue/${key}`), null);
+    fake.once('spi/payment', 'decline');
+    await hpp(key);
+    assert.equal(await val(`orders/${key}/paymentHold`), 'bac', 'a declined card keeps the order waiting');
+    assert.equal(await val(`sicarQuoteQueue/${key}`), null);
+    await start('cust-a', key);
+    const before = Date.now();
+    assert.match((await hpp(key)).body, /Tarjeta autorizada/);
+    const order = await val(`orders/${key}`);
+    assert.equal(order.paymentHold, undefined);
+    assert.equal(order.paymentHoldReleaseReason, 'authorized');
+    assert.equal(order.justAdded, true);
+    assert.ok(order.timestamp >= before);
+    const queued = await val(`sicarQuoteQueue/${key}`);
+    assert.deepEqual(
+      [queued.status, queued.orderKey, queued.appOrderCode, queued.storeBranchId, queued.attempts],
+      ['pending', key, order.orderNumber, 'granada', 0],
+    );
+  });
+
+  await test('the customer can pay another way: the order goes out with the new method and the card page stops', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    const { transactionId } = await paymentOf(key);
+    assert.equal((await call('cust-b', { action: 'switch_method', orderKey: key, method: 'EFECTIVO' })).status, 404);
+    assert.equal((await call('cust-a', { action: 'switch_method', orderKey: key, method: 'BITCOIN' })).body.code, 'INVALID_METHOD');
+    assert.equal((await call('cust-a', { action: 'switch_method', orderKey: key, method: 'TARJETA EN LINEA BAC' })).body.code, 'INVALID_METHOD');
+    const switched = await call('cust-a', { action: 'switch_method', orderKey: key, method: 'TARJETA' });
+    assert.deepEqual(switched.body, { outcome: 'switched', metodoPago: 'TARJETA' });
+    const order = await val(`orders/${key}`);
+    assert.deepEqual([order.metodoPago, order.metodoPagoAnterior, order.paymentHold, order.paymentHoldReleaseReason], ['TARJETA', 'TARJETA EN LINEA BAC', undefined, 'method_switched']);
+    assert.match(order.pedido, /Metodo de pago: POS \/ TARJETA/);
+    assert.doesNotMatch(order.pedido, /EN LINEA BAC/);
+    assert.equal((await val(`sicarQuoteQueue/${key}`)).status, 'pending');
+    assert.equal((await paymentOf(key)).status, 'expired');
+    // The hosted page was still open: its late post charges nothing.
+    assert.match((await hpp(key, { transactionId })).body, /ya no está activo/);
+    assert.equal(fake.transactions.get(transactionId).paymentCalls, 0);
+    assert.equal((await call('cust-a', { action: 'start', orderKey: key })).body.code, 'NOT_BAC_ORDER');
+    assert.equal((await call('cust-a', { action: 'switch_method', orderKey: key, method: 'EFECTIVO' })).body.code, 'NOT_WAITING');
+
+    // Without having opened the card page, and while the bank answers: refused.
+    const fresh = await newOrder('cust-a');
+    assert.equal((await call('cust-a', { action: 'switch_method', orderKey: fresh, method: 'LINK DE PAGO' })).body.metodoPago, 'LINK DE PAGO');
+    const busy = await newOrder('cust-a');
+    await start('cust-a', busy);
+    await adminDb.ref(`storePayments/bac/${busy}/status`).set('completing');
+    assert.equal((await call('cust-a', { action: 'switch_method', orderKey: busy, method: 'EFECTIVO' })).body.code, 'PAYMENT_IN_PROGRESS');
+    assert.equal(await val(`orders/${busy}/metodoPago`), 'TARJETA EN LINEA BAC');
+  });
+
+  await test('30 minutes without a card: the order is cancelled and the gift goes back; an open card page keeps its time', async () => {
+    const minute = 60_000;
+    await adminDb.ref('storeIncentives').set({
+      config: { items: { camp1: { tier1: { gift1: { stockAvailable: 4, stockReserved: 0 } } } } },
+      reservations: {
+        res1: { id: 'res1', status: 'ordered', campaignId: 'camp1', tierId: 'tier1', itemId: 'gift1', customerId: 'cust-a', phoneKey: 'p1' },
+      },
+    });
+    const late = await newOrder('cust-a', { timestampIngresoMs: Date.now() - 31 * minute, firstOrderReward: { reservationId: 'res1', status: 'reserved' } });
+    assert.equal((await call('cust-a', { action: 'start', orderKey: late })).body.code, 'PAYMENT_WINDOW_CLOSED');
+    const status = await call('cust-a', { action: 'status', orderKey: late });
+    assert.deepEqual([status.body.estado, status.body.hold, status.body.deadline], ['Cancelado', 'bac_closed', null]);
+    const order = await val(`orders/${late}`);
+    assert.deepEqual([order.canceladoOrigen, order.canceladoPor], ['pago_bac', 'Pago con tarjeta']);
+    assert.match(order.timestampCancelado, /^\d{2}:\d{2}/);
+    assert.equal(await val('storeIncentives/reservations/res1/status'), 'cancelled');
+    assert.equal(await val('storeIncentives/config/items/camp1/tier1/gift1/stockAvailable'), 5);
+    assert.equal(await val(`sicarQuoteQueue/${late}`), null);
+
+    const waiting = await newOrder('cust-a', { timestampIngresoMs: Date.now() - 20 * minute });
+    const open = await call('cust-a', { action: 'status', orderKey: waiting });
+    assert.deepEqual([open.body.estado, open.body.hold], ['Pendiente', 'bac']);
+    assert.ok(Math.abs(open.body.deadline - (Date.now() + 10 * minute)) < 5000);
+
+    const typing = await newOrder('cust-a', { timestampIngresoMs: Date.now() - 29 * minute });
+    await start('cust-a', typing);
+    const config = bac.getBacConfig();
+    await bac.sweepBacPayments({ database: adminDb, config, now: Date.now() + 2 * minute });
+    assert.deepEqual([await val(`orders/${typing}/estado`), (await paymentOf(typing)).status], ['Pendiente', 'awaiting_card']);
+    await bac.sweepBacPayments({ database: adminDb, config, now: Date.now() + 31 * minute });
+    assert.deepEqual([await val(`orders/${typing}/estado`), (await paymentOf(typing)).status], ['Cancelado', 'expired']);
+  });
+
+  await test('a customer cancels while the bank answers: the hold closes and the sweep releases the card', async () => {
+    const key = await newOrder('cust-a');
+    await start('cust-a', key);
+    await adminDb.ref(`orders/${key}`).update({ estado: 'Cancelado', canceladoOrigen: 'cliente' });
+    assert.match((await hpp(key)).body, /Tarjeta autorizada/);
+    assert.equal(await val(`orders/${key}/paymentHold`), 'bac', 'a cancelled order is not sent to the kitchen');
+    assert.equal(await val(`sicarQuoteQueue/${key}`), null);
+    await bac.sweepBacPayments({ database: adminDb, config: bac.getBacConfig() });
+    assert.equal(await val(`orders/${key}/paymentHold`), 'bac_closed');
+    assert.equal((await paymentOf(key)).status, 'voided');
+    assert.equal((await fakeTx(key)).state, 'voided');
+  });
+
+  await test('the sweep lifts a hold the response page could not lift', async () => {
+    const key = await authorized();
+    await adminDb.ref(`orders/${key}/paymentHold`).set('bac');
+    await adminDb.ref(`sicarQuoteQueue/${key}`).remove();
+    await bac.sweepBacPayments({ database: adminDb, config: bac.getBacConfig() });
+    assert.equal(await val(`orders/${key}/paymentHold`), null);
+    assert.equal((await val(`sicarQuoteQueue/${key}`)).status, 'pending');
+  });
+
   await test('the sweep captures, releases, expires abandoned pages and flags what needs a person', async () => {
     const cancelled = await authorized();
     await adminDb.ref(`orders/${cancelled}/estado`).set('Cancelado');
@@ -490,7 +604,11 @@ try {
     assert.deepEqual([(await paymentOf(slow)).status, (await paymentOf(slow)).attention.code], ['authorized', 'CAPTURE_DUE_SOON']);
     assert.equal((await paymentOf(abandoned)).status, 'expired');
     assert.deepEqual([(await paymentOf(stuck)).status, (await paymentOf(stuck)).pendingOperation], ['verifying', 'authorize']);
-    await start('cust-b', abandoned);
+    // The abandoned page was the order's only chance: the order is cancelled.
+    assert.deepEqual([await val(`orders/${abandoned}/estado`), await val(`orders/${abandoned}/paymentHold`)], ['Cancelado', 'bac_closed']);
+    assert.equal((await call('cust-b', { action: 'start', orderKey: abandoned })).body.code, 'ORDER_NOT_PAYABLE');
+    // A payment being completed is never cancelled under the customer's feet.
+    assert.deepEqual([await val(`orders/${stuck}/estado`), await val(`orders/${stuck}/paymentHold`)], ['Pendiente', 'bac']);
 
     const late = await authorized();
     await weigh(late);

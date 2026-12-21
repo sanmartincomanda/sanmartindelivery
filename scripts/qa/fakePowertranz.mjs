@@ -12,7 +12,9 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 
-export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, hangMs = 1500 } = {}) => {
+// `hostedPage(request, spiToken)` returns the RedirectData html, for browser
+// tests that need a page with a button (scripts/testBacTienda.mjs).
+export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, hangMs = 1500, hostedPage = null } = {}) => {
   const transactions = new Map();
   const tokens = new Map();
   const queued = new Map();
@@ -71,7 +73,7 @@ export const startFakePowertranz = async ({ powerTranzId, powerTranzPassword, ha
           TransactionType: 1, Approved: false, TransactionIdentifier: body.TransactionIdentifier,
           TotalAmount: Number(body.TotalAmount), CurrencyCode: body.CurrencyCode, IsoResponseCode: 'SP4',
           ResponseMessage: 'SPI Preprocessing complete', OrderIdentifier: body.OrderIdentifier,
-          RedirectData: `<html><body><form id="hpp">Pagina alojada de prueba ${body.TransactionIdentifier}</form></body></html>`,
+          RedirectData: hostedPage ? hostedPage(body, token) : `<html><body><form id="hpp">Pagina alojada de prueba ${body.TransactionIdentifier}</form></body></html>`,
           SpiToken: token,
         }, delay);
       }

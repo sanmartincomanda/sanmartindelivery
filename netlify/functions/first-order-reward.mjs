@@ -518,6 +518,17 @@ const clearCustomerRewardFlag = async (database, reservation = {}) => {
   });
 };
 
+// For the BAC card flow (netlify/functions/_shared/bacPayments.mjs): when the
+// card is never authorized, the server cancels the order and gives the gift
+// back to stock, as the store does when a customer cancels.
+export const releaseFirstOrderRewardOfCancelledOrder = async (database, reservationId) => {
+  const id = String(reservationId || '').trim();
+  if (!id) return null;
+  const released = await releaseReservation(database, id, 'cancelled');
+  if (released) await clearCustomerRewardFlag(database, released);
+  return released;
+};
+
 const handleRelease = async (database, customer, decodedToken, payload) => {
   const reservationId = String(payload.reservationId || '').trim();
   if (!reservationId) {
