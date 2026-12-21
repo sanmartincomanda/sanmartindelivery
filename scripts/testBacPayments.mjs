@@ -197,8 +197,11 @@ try {
     assert.equal(result.body.marginAmount, 50);
     assert.equal(result.body.reservedAmount, 700);
     assert.match(result.body.redirectData, /Pagina alojada de prueba/);
-    // Where the store may open the bank's page: only Powertranz (here, the fake).
-    assert.deepEqual(result.body.hostedPageOrigins, [new URL(fake.url).origin]);
+    // The ticket bac-hosted-frame needs to show exactly this answer, for this order.
+    const { verifyHostedFrame, getBacConfig } = await import('../netlify/functions/_shared/bacPayments.mjs');
+    assert.match(result.body.frameTicket, /^\d{13}\.[A-Za-z0-9_-]{43}$/);
+    assert.ok(verifyHostedFrame(getBacConfig(), { orderKey: key, html: result.body.redirectData, ticket: result.body.frameTicket }));
+    assert.equal(result.body.hostedPageOrigins, undefined);
     const sent = fake.calls.filter((entry) => entry.path === '/spi/auth').pop();
     assert.equal(sent.headers['powertranz-powertranzid'], PTZ_ID);
     assert.equal(sent.headers['powertranz-powertranzpassword'], PTZ_PASSWORD);
@@ -777,7 +780,7 @@ try {
       frameAncestors({ BAC_PTZ_ENV: 'production', BAC_FRAME_ANCESTORS: 'https://hpp.ptranz.com, javascript:alert(1), http://plain.example, *' }),
       [...store, 'https://gateway.ptranz.com', 'https://hpp.ptranz.com'],
     );
-    // The same list the store gets to open the bank's page, without the store.
+    // The same list of Powertranz origins, without the store.
     const { bacHostedPageOrigins } = await import('../netlify/functions/_shared/bacPayments.mjs');
     assert.deepEqual(bacHostedPageOrigins({ BAC_PTZ_ENV: 'production' }), ['https://gateway.ptranz.com']);
     assert.deepEqual(bacHostedPageOrigins({ BAC_PTZ_ENV: 'staging', BAC_PTZ_BASE_URL: 'http://evil.example/api' }), []);
@@ -785,6 +788,65 @@ try {
       bacHostedPageOrigins({ BAC_PTZ_ENV: 'staging', BAC_FRAME_ANCESTORS: 'https://hpp.ptranz.com,javascript:x' }),
       ['https://staging.ptranz.com', 'https://hpp.ptranz.com'],
     );
+  });
+
+  await test('bac-hosted-frame shows only what Powertranz answered, isolated, inside the store', async () => {
+    const { handler: frameHandler, HOSTED_FRAME_POLICY } = await import('../netlify/functions/bac-hosted-frame.mjs');
+    const { signHostedFrame, getBacConfig, HOSTED_FRAME_TTL_MS } = await import('../netlify/functions/_shared/bacPayments.mjs');
+    const key = await newOrder('cust-a');
+    const { body } = await start('cust-a', key);
+    const post = (fields, { headers = {}, method = 'POST', now } = {}) => frameHandler({
+      httpMethod: method,
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-dest': 'iframe', ...headers },
+      body: new URLSearchParams(fields).toString(),
+    }, now ? { now } : undefined);
+    const good = { orderKey: key, ticket: body.frameTicket, redirectData: body.redirectData };
+
+    const shown = await post(good);
+    assert.equal(shown.statusCode, 200);
+    assert.equal(shown.body, body.redirectData, 'exactly what Powertranz answered');
+    const policy = shown.headers['Content-Security-Policy'];
+    assert.equal(policy, HOSTED_FRAME_POLICY);
+    const sandbox = policy.split(';')[0].trim().split(/\s+/);
+    assert.equal(sandbox[0], 'sandbox');
+    assert.ok(sandbox.includes('allow-scripts') && sandbox.includes('allow-forms'), 'the bank page can run and post');
+    assert.ok(!sandbox.includes('allow-same-origin'), 'an origin of its own, never the store\'s');
+    assert.ok(!sandbox.some((flag) => flag.startsWith('allow-top-navigation')), 'it cannot take over the store window');
+    assert.match(policy, /frame-ancestors 'self' https:\/\/tienda\.sanmartinsr\.com capacitor:\/\/localhost https:\/\/localhost(;|$)/);
+    assert.match(policy, /object-src 'none'/);
+    assert.equal(shown.headers['Cache-Control'], 'no-store');
+    assert.equal(shown.headers['Referrer-Policy'], 'strict-origin', 'Powertranz sees our domain, not the address');
+    // Browsers send the field with CRLF line breaks: the same answer, shown as Powertranz sent it.
+    const crlf = await post({ ...good, redirectData: `${body.redirectData}\n<p>x</p>`.replace(/\n/g, '\r\n') }, {});
+    assert.equal(crlf.statusCode, 403, 'other content is still refused');
+    const multiLine = '<!doctype html>\n<html><body>\n<p>Linea 1</p>\n</body></html>';
+    const signed = signHostedFrame(getBacConfig(), { orderKey: key, html: multiLine });
+    const sentByBrowser = await post({ orderKey: key, ticket: signed, redirectData: multiLine.replace(/\n/g, '\r\n') });
+    assert.equal(sentByBrowser.statusCode, 200, 'CRLF from the browser');
+    assert.equal(sentByBrowser.body, multiLine);
+    // A browser that does not say where the page goes (older ones) still gets it.
+    assert.equal((await post(good, { headers: { 'sec-fetch-dest': '' } })).statusCode, 200);
+
+    const refusedWith = async (label, response, status) => {
+      assert.equal(response.statusCode, status, label);
+      assert.ok(!response.body.includes(body.redirectData), `${label}: the answer is not shown`);
+      assert.match(response.headers['Content-Security-Policy'], /^default-src 'none'/, label);
+    };
+    await refusedWith('other html', await post({ ...good, redirectData: `${body.redirectData}<script>alert(1)</script>` }), 403);
+    await refusedWith('arbitrary html', await post({ ...good, redirectData: '<script>alert(1)</script>' }), 403);
+    await refusedWith('another order', await post({ ...good, orderKey: await newOrder('cust-a') }), 403);
+    await refusedWith('no ticket', await post({ ...good, ticket: '' }), 403);
+    await refusedWith('changed ticket', await post({ ...good, ticket: body.frameTicket.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) }), 403);
+    const [expires] = body.frameTicket.split('.');
+    await refusedWith('expired', await post(good, { now: Number(expires) + 1 }), 403);
+    await refusedWith('a later expiry', await post({ ...good, ticket: `${Number(expires) + 60_000}.${body.frameTicket.split('.')[1]}` }), 403);
+    const otherKey = { ...getBacConfig(), powerTranzPassword: 'otra-clave' };
+    await refusedWith('signed with another key', await post({ ...good, ticket: signHostedFrame(otherKey, { orderKey: key, html: body.redirectData }) }), 403);
+    const tooFar = signHostedFrame(getBacConfig(), { orderKey: key, html: body.redirectData, now: Date.now() + HOSTED_FRAME_TTL_MS });
+    await refusedWith('valid too long', await post({ ...good, ticket: tooFar }), 403);
+    await refusedWith('opened as a page', await post(good, { headers: { 'sec-fetch-dest': 'document' } }), 403);
+    await refusedWith('GET', await post(good, { method: 'GET' }), 405);
+    await refusedWith('JSON', await frameHandler({ httpMethod: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-dest': 'iframe' }, body: JSON.stringify(good) }), 400);
   });
 
   await test('no card data, password or SPI token is ever stored', async () => {

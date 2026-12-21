@@ -6,23 +6,24 @@ import {
   isBacOnlinePayment,
 } from '../../services/bacPaymentCore';
 import {
+  BAC_FRAME_URL,
   BAC_RESPONSE_ORIGIN,
   readBacPaymentStatus,
   startBacCardPayment,
   subscribeBacPayment,
   switchBacPaymentMethod,
 } from '../../services/bacPayments';
-import { readBacHostedForm } from '../../services/bacHostedPage';
+import { bacHostedFrameForm } from '../../services/bacHostedPage';
 import './bacCardPayment.css';
 
 // The card payment of a BAC order (see src/services/bacPaymentCore.js): the
 // bank's secure page inside the store, the result, a new try or another
 // payment method. Card data is typed on the bank's page only.
 //
-// The bank's page opens in an empty, named iframe: the store reads the form in
-// Powertranz's answer (bacHostedPage.js) and submits its own copy into the
-// frame. The bank's HTML never runs on the store's origin, and no inline script
-// is needed.
+// The bank's page opens in an empty, named iframe: the store posts Powertranz's
+// answer into it, to our bac-hosted-frame page (bacHostedPage.js), which shows
+// it as is in a sandbox. The bank's HTML never runs on the store's origin, and
+// the store needs no inline script.
 
 const DECLINE_COPY = {
   '3DS_FAILED': ['Tu banco no confirmó la tarjeta', 'Intenta de nuevo o elige otro método de pago.'],
@@ -106,10 +107,10 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
       const result = await startBacCardPayment(orderKey);
       if (current !== attempt.current) return;
       setReserved(Number(result.reservedAmount || 0));
-      const form = readBacHostedForm(result.redirectData, result.hostedPageOrigins);
+      const form = bacHostedFrameForm({ orderKey, redirectData: result.redirectData, frameTicket: result.frameTicket }, BAC_FRAME_URL);
       if (!form) {
-        // Not a form to Powertranz: open nothing.
-        console.warn('BAC: la respuesta del banco no trae un formulario de Powertranz.');
+        // Nothing we can show: open nothing.
+        console.warn('BAC: la respuesta del banco no se puede mostrar.');
         setErrorText('No pudimos abrir la página de pago de BAC. Intenta de nuevo o elige otro método de pago.');
         setPhase('error');
         return;
@@ -232,13 +233,12 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
                   className="bac-hosted-form"
                   action={hostedForm.action}
                   method={hostedForm.method}
-                  {...(hostedForm.enctype ? { encType: hostedForm.enctype } : {})}
                   target={hostedForm.frame}
                   rel="noreferrer"
                   hidden
                 >
-                  {hostedForm.fields.map(([name, value], index) => (
-                    <input key={`${index}-${name}`} type="hidden" name={name} value={value} readOnly />
+                  {hostedForm.fields.map(([name, value]) => (
+                    <input key={name} type="hidden" name={name} value={value} readOnly />
                   ))}
                 </form>
               )}

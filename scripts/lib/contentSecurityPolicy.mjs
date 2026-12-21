@@ -19,7 +19,9 @@
 //   nominatim.openstreetmap.org                address search on the map (OpenStreetMap)
 //   http://127.0.0.1:3077                      the SICAR bridge on the shop's own computer
 //   www.google.com frame                       the map embedded in the store and settings
-//   staging / gateway .ptranz.com              Powertranz's payment page (BAC), framed and posted to
+//   staging / gateway .ptranz.com              Powertranz's payment page (BAC), inside the card frame
+//   tienda.sanmartinsr.com frame and form      bac-hosted-frame: the card frame first opens Powertranz's
+//                                              answer there (also 'self' on the store and the lab)
 //
 // Images may come from any https address an administrator types, so img-src
 // allows https:. Inline styles stay allowed (React and Leaflet set them);
@@ -53,11 +55,14 @@ export const CSP_DIRECTIVES = Object.freeze({
     'http://127.0.0.1:3077',
   ],
   'frame-src': [
+    "'self'",
+    'https://tienda.sanmartinsr.com',
     'https://comanda-digital-ac1ec.firebaseapp.com',
     'https://www.google.com',
     ...POWERTRANZ_ORIGINS,
   ],
-  'form-action': ["'self'", ...POWERTRANZ_ORIGINS],
+  // The store posts only to itself: Powertranz's forms run in bac-hosted-frame.
+  'form-action': ["'self'", 'https://tienda.sanmartinsr.com'],
   'worker-src': ["'self'", 'blob:'],
   'manifest-src': ["'self'"],
   'media-src': ["'self'", 'data:', 'blob:', 'https:'],

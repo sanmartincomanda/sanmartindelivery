@@ -14,9 +14,9 @@ import crypto from 'node:crypto';
 
 // `hostedPage(request, spiToken)` returns the RedirectData html, for browser
 // tests that need a page with a button (scripts/testBacTienda.mjs).
-// `gatewayPage({ token, transaction })` serves Powertranz's own page at
+// `gatewayPage({ token, transaction, fields })` serves Powertranz's own page at
 // /hpp/{token}, on this server's origin, without merchant headers, like the
-// real hosted page that RedirectData opens. `paymentExtras` adds fields to an
+// real hosted page that RedirectData opens; `fields` is what was posted to it. `paymentExtras` adds fields to an
 // approved spi/payment answer (card details a bank could send back).
 export const startFakePowertranz = async ({
   powerTranzId, powerTranzPassword, hangMs = 1500, hostedPage = null, gatewayPage = null, paymentExtras = {},
@@ -59,7 +59,9 @@ export const startFakePowertranz = async ({
 
       if (gatewayPage && path.startsWith('/hpp/')) {
         const token = decodeURIComponent(url.pathname.split('/').pop());
-        const html = gatewayPage({ token, transaction: transactions.get(tokens.get(token)) || null });
+        const form = String(req.headers['content-type'] || '').includes('application/x-www-form-urlencoded');
+        const fields = form ? Object.fromEntries(new URLSearchParams(raw)) : {};
+        const html = gatewayPage({ token, transaction: transactions.get(tokens.get(token)) || null, fields });
         res.writeHead(html ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end(html || 'Not found');
       }

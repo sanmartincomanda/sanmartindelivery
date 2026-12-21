@@ -12,6 +12,9 @@ const BAC_API_URL = `${BAC_FUNCTION_ORIGIN}/.netlify/functions/bac-payment`;
 // Where the bank's result page comes from: only its messages are listened to.
 export const BAC_RESPONSE_ORIGIN = new URL(BAC_FUNCTION_ORIGIN).origin;
 
+// The page that shows Powertranz's answer inside the card frame (bacHostedPage.js).
+export const BAC_FRAME_URL = `${BAC_FUNCTION_ORIGIN}/.netlify/functions/bac-hosted-frame`;
+
 // Comanda calls the same function on the staff domain, like its other
 // functions (staffSecurity.js).
 const BAC_STAFF_API_URL = `${resolveFunctionOrigin(

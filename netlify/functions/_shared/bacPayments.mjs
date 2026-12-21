@@ -131,7 +131,45 @@ const isCancelledOrder = (order) => ['cancel', 'anulad'].some((word) => stageOf(
 const hashToken = (token) => crypto.createHash('sha256').update(String(token || '')).digest('hex');
 
 // ---------------------------------------------------------------------------
+// The bank's page. Powertranz answers /spi/auth with RedirectData: an HTML page
+// of its own (the hosted page, or a step that opens it) that must run as is,
+// scripts included. The store never runs it on its own origin: it posts it to
+// bac-hosted-frame, which shows it inside the payment frame in an isolated
+// (sandboxed) origin. The ticket makes that function show only what Powertranz
+// answered for that order, for a few minutes; anything else is refused.
+
+export const HOSTED_FRAME_TTL_MS = 10 * 60_000;
+export const HOSTED_FRAME_MAX_CHARS = 400_000;
+
+// A key of its own, derived from the Powertranz credentials (no new secret to keep).
+const hostedFrameKey = (config) => crypto.createHash('sha256')
+  .update(`sanmartin-bac-hosted-frame\u0000${config.powerTranzId}\u0000${config.powerTranzPassword}`).digest();
+// Browsers send form fields with CRLF line breaks: the ticket ignores the kind of line break.
+export const normalizeHostedFrame = (html) => String(html).replace(/\r\n?/g, '\n');
+const hostedFrameMac = (config, orderKey, expires, html) => crypto.createHmac('sha256', hostedFrameKey(config))
+  .update(`${orderKey}.${expires}.${crypto.createHash('sha256').update(normalizeHostedFrame(html)).digest('hex')}`).digest('base64url');
+
+export const signHostedFrame = (config, { orderKey, html, now = Date.now() }) => {
+  const expires = now + HOSTED_FRAME_TTL_MS;
+  return `${expires}.${hostedFrameMac(config, orderKey, expires, html)}`;
+};
+
+export const verifyHostedFrame = (config, { orderKey, html, ticket, now = Date.now() }) => {
+  const match = /^(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(String(ticket || ''));
+  if (!match || !isSafeKey(orderKey) || typeof html !== 'string' || !html.trim() || html.length > HOSTED_FRAME_MAX_CHARS) return false;
+  const expires = Number(match[1]);
+  if (!(expires > now) || expires - now > HOSTED_FRAME_TTL_MS) return false;
+  const expected = Buffer.from(hostedFrameMac(config, orderKey, expires, html));
+  const given = Buffer.from(match[2]);
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+};
+
+// ---------------------------------------------------------------------------
 // Configuration (Netlify environment). Secrets never leave this module.
+
+// Who may show our BAC pages (the bank-page bridge and the response page) in a
+// frame: the store on the web, the lab (same site) and the Android and iPhone apps.
+export const STORE_FRAME_ANCESTORS = Object.freeze(["'self'", 'https://tienda.sanmartinsr.com', 'capacitor://localhost', 'https://localhost']);
 
 // The origin of Powertranz's pages. Its hosted page loads our response page
 // inside one of its own frames, so that page has to let Powertranz frame it.
@@ -151,8 +189,7 @@ export const bacGatewayOrigin = (env = process.env) => {
 
 // Where Powertranz's hosted page may live: its gateway, plus BAC_FRAME_ANCESTORS
 // (comma-separated https origins) if staging shows the page on another domain.
-// The store opens the bank's page only on these, and our response page lets
-// only these (and the store) frame it.
+// Our response page lets only these (and the store) frame it.
 export const bacHostedPageOrigins = (env = process.env) => [...new Set([
   bacGatewayOrigin(env),
   ...String(env.BAC_FRAME_ANCESTORS || '').split(',').map((value) => value.trim()).filter((value) => /^https:\/\/[a-z0-9.-]+$/i.test(value)),
@@ -699,9 +736,12 @@ export const startBacPayment = async ({ database, config, uid, orderKey, now = D
       updatedAt: now,
     });
     await logEvent(database, orderKey, 'started', uid, { amount: reserve.reservedAmount }, now);
+    const redirectData = String(data.RedirectData);
     return {
-      redirectData: String(data.RedirectData),
-      hostedPageOrigins: bacHostedPageOrigins(),
+      redirectData,
+      // The store hands RedirectData to bac-hosted-frame with this, which shows
+      // it only if it is exactly what Powertranz answered here.
+      frameTicket: signHostedFrame(config, { orderKey, html: redirectData, now }),
       ...publicPaymentView({ ...reserve, status: BAC_STATUS.AWAITING_CARD }),
     };
   } finally {

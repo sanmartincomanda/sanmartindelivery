@@ -6,7 +6,8 @@ actuales: Poket, tarjeta con POS al entregar y efectivo siguen igual.
 
 Estado: pasos 4, 5 y 6 hechos en la rama `feature/bac-powertranz`, sin publicar.
 También está lista la protección CSP en modo de solo aviso, que sale en el paso 9,
-y el recuadro de la tarjeta ya abre la página del banco sin script en línea.
+y el recuadro de la tarjeta muestra la respuesta de Powertranz tal cual, en una
+página puente aislada (ver "Cómo se abre la página del banco").
 La corrección de reglas de Poket del paso 8 está lista en la rama, sin publicar.
 Pasos 2 y 3 hechos: la página alojada existe (`SanMartin` / `sanmartin1`) y el
 laboratorio está armado en `bac-lab`. Sigue el paso 7.
@@ -65,12 +66,27 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
   - 5 intentos por pedido;
   - 8 intentos por cliente al día, sumando todos sus pedidos.
 - **Cómo se abre la página del banco:** la respuesta de Powertranz
-  (`RedirectData`) trae un formulario que abre su página. La tienda solo lo
-  lee, sin ejecutar nada, revisa que vaya a Powertranz (el servidor dice a qué
-  dominios) y envía su propia copia al recuadro vacío. El HTML del banco nunca
-  corre en nuestro dominio. Si la respuesta no trae un formulario hacia
-  Powertranz (otro sitio, una dirección `javascript:`, ningún formulario), no se
-  abre nada y el cliente ve "No pudimos abrir la página de pago de BAC".
+  (`RedirectData`) es una página suya, con su propio script, que tiene que
+  correr tal cual: abre la página de la tarjeta (o es esa página).
+  - **Lo que hacía antes:** la tienda copiaba el formulario y lo enviaba sin
+    correr el script. En la primera prueba en staging, Powertranz respondió
+    "12 – Invalid transaction" en 1 o 2 segundos, sin mostrar la página de la
+    tarjeta.
+  - **Lo que hace ahora:** la tienda envía la respuesta, sin tocarla, a nuestra
+    página puente (`bac-hosted-frame`), dentro del recuadro. La página puente la
+    muestra tal cual, con tres candados:
+    - **Permiso firmado:** solo la muestra si es exactamente lo que Powertranz
+      respondió para ese pedido, durante 10 minutos. El permiso lo firma nuestro
+      servidor al iniciar el pago, así que no sirve para mostrar otra cosa.
+    - **Aislada:** corre con un origen propio (sandbox). Sus scripts no pueden
+      leer ni cambiar la tienda, su sesión ni sus datos, ni mover la ventana de
+      la tienda.
+    - **Solo dentro de la tienda:** no se deja abrir como página suelta ni en
+      otro sitio, y no se guarda en caché.
+  - No lee ni escribe la base de datos. La tienda sigue sin scripts en línea.
+  - Si la respuesta no se puede mostrar, el cliente ve "No pudimos abrir la
+    página de pago de BAC". Si alguien la cambió en el camino, el recuadro dice
+    "Esta página de pago ya no es válida".
 - **Página de respuesta:**
   - solo se deja mostrar dentro de la tienda, las apps y la página de Powertranz;
   - a la tienda le avisa solo el número de pedido y el resultado.
@@ -506,12 +522,13 @@ y yo corro las pruebas.
   - el dominio desde el que Powertranz muestra su página;
   - nuestra página de respuesta dentro de la suya;
   - 3D Secure dentro de las apps Android y iPhone.
-- **El recuadro:** la tienda ya abre la página del banco leyendo el formulario
-  de `RedirectData` y enviándolo desde nuestro código, sin script en línea. Con
-  la respuesta real de staging se confirma que el formulario se lee bien (las
-  pruebas cubren las dos formas comunes: con script y con `onload`). Si
-  Powertranz usara otro formato, el cliente vería "No pudimos abrir la página de
-  pago de BAC" y se ajusta el lector.
+- **El recuadro:** la primera prueba (21 de diciembre) no mostró la página de la
+  tarjeta. Powertranz respondió "12 – Invalid transaction" en 1 o 2 segundos,
+  sin datos de 3D Secure, porque la tienda copiaba su formulario sin correr su
+  script. Ahora la respuesta se muestra tal cual en la página puente aislada (ver
+  "Cómo se abre la página del banco"). El Powertranz simulado ahora se comporta
+  igual: con el código viejo, las pruebas fallan como falló staging. Falta
+  confirmarlo con staging.
 - **CSP:** se revisa si el desafío de 3D Secure lleva el recuadro a otro
   dominio: se vería como un aviso de `frame-src`, y ese dominio se agregaría.
 - **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en
@@ -556,7 +573,7 @@ antes del paso 12 si no hubo avisos.
   Google para iniciar sesión, los mapas y sus tipos de letra; OpenStreetMap
   para buscar direcciones; nuestras funciones de tienda y admintv; el puente de
   SICAR en la computadora de la tienda; el mapa de Google incrustado; y la
-  página de Powertranz dentro del recuadro. Las imágenes pueden venir de cualquier
+  página puente y la de Powertranz dentro del recuadro. Las imágenes pueden venir de cualquier
   dirección https, porque los administradores pegan enlaces. No permite scripts
   en línea ni `eval`, ni que otra página muestre las nuestras.
 - **Un solo origen:** `scripts/lib/contentSecurityPolicy.mjs` explica cada
@@ -575,13 +592,19 @@ antes del paso 12 si no hubo avisos.
 - **Pruebas:**
   - `test:csp`: 12 pruebas del texto, de que nada se bloquea todavía, de que
     no se permiten scripts en línea, y de lo que guarda la función.
-  - `test:bac-tienda` (37 pasos) sirve la tienda, el pago con tarjeta, Comanda
+  - `test:bac-tienda` (38 pasos) sirve la tienda, el pago con tarjeta, Comanda
     y Delivery Manager con la política y comprueba que no bloquearía nada, ni
     siquiera al abrir la página del banco. Un script plantado al final sí se
     avisa, para saber que los avisos llegan.
-  - `test:bac-tienda` también prueba respuestas del banco que no se deben
-    abrir (otro sitio, `javascript:`, sin formulario): no se abre nada, nada se
-    envía a otro sitio, y al reintentar con una respuesta buena sí se abre.
+  - `test:bac-tienda` también prueba el aislamiento. Una respuesta del banco
+    que intenta tocar la tienda corre, pero no puede leer ni cambiar la página,
+    su almacenamiento ni su base local, ni mover la ventana. Una respuesta sin
+    permiso no abre nada, una cambiada en el camino se rechaza, y al reintentar
+    con una respuesta buena sí se abre.
+  - En la prueba, el Powertranz simulado corre en la propia computadora
+    (127.0.0.1). Chromium no deja que una página de internet (la puente) navegue
+    a una dirección local, así que esa revisión se apaga solo en el navegador de
+    la prueba. El Powertranz real está en internet.
   - Un recorrido aparte, en el emulador, por 35 pantallas (las 19 de Delivery
     Manager, Comanda, Cocina, Driver, CRM, la caja de puntos, las tres tiendas
     y las páginas legales): 0 avisos. Un script inyectado a propósito sí se
@@ -591,11 +614,16 @@ antes del paso 12 si no hubo avisos.
     quita a Powertranz, si la función guarda direcciones completas, trozos de
     código o avisos de otras páginas, o si a la política le falta un dominio que
     la tienda usa, las pruebas fallan. Las 9 fallaron por la razón esperada.
-  - Mutaciones del recuadro: si la tienda acepta un formulario hacia cualquier
-    sitio, si deja los atributos `onload` al leer (generan avisos), si el
-    servidor no dice los dominios del banco o acepta uno sin https, o si el
-    formulario no va al recuadro, las pruebas fallan. Las 7 fallaron por la
-    razón esperada; la que acepta cualquier sitio también la avisó la CSP.
+  - Mutaciones del recuadro. Las pruebas fallan en todos estos casos, y las 11
+    fallaron por la razón esperada:
+    - la tienda vuelve a copiar el formulario, que es el error de staging;
+    - la página puente:
+      - pierde el aislamiento, o comparte el origen de la tienda;
+      - puede mover la ventana de la tienda;
+      - no revisa el permiso;
+      - el permiso no incluye el pedido o no vence;
+      - se deja abrir como página suelta o desde cualquier sitio;
+      - no acepta los saltos de línea que manda el navegador.
 - **Lo que las pruebas no cubren:** Google Maps (en las pruebas no hay clave),
   el inicio de sesión con Google y Apple, y la conexión de respaldo de Firebase.
   Si alguno necesita algo más, lo dirán los avisos reales.

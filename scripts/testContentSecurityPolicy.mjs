@@ -75,13 +75,17 @@ test('only our code runs: no inline scripts, eval or open script sources', () =>
   }
 });
 
-test('the BAC payment page can be framed and posted to, and nothing else from Powertranz', () => {
+test('the BAC card frame opens our bridge page, then Powertranz; the store posts only to itself', () => {
   const policy = parseContentSecurityPolicy(NETLIFY_CSP);
   const gateways = ['staging', 'production'].map((env) => bacGatewayOrigin({ BAC_PTZ_ENV: env }));
   assert.deepEqual([...POWERTRANZ_ORIGINS].sort(), [...gateways].sort(), 'the same origins the server uses');
+  // bac-hosted-frame lives on the store (and on the lab, 'self').
+  for (const source of ["'self'", 'https://tienda.sanmartinsr.com']) {
+    assert.ok(policy['frame-src'].includes(source), `frame-src misses ${source}`);
+  }
+  assert.deepEqual(policy['form-action'], ["'self'", 'https://tienda.sanmartinsr.com'], 'the store posts only to itself');
   for (const origin of gateways) {
     assert.ok(policy['frame-src'].includes(origin), `frame-src misses ${origin}`);
-    assert.ok(policy['form-action'].includes(origin), `form-action misses ${origin}`);
     assert.ok(!policy['script-src'].includes(origin), `script-src allows ${origin}`);
     assert.ok(!policy['connect-src'].includes(origin), `connect-src allows ${origin}: the store never calls Powertranz`);
   }
