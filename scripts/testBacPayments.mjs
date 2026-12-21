@@ -106,6 +106,7 @@ const hpp = async (orderKey, { status = 'Y', iso = '3D0', token, transactionId }
     SpiToken: spiToken,
     Response: JSON.stringify({
       IsoResponseCode: iso, TransactionIdentifier: txId, OrderIdentifier: orderKey, SpiToken: spiToken,
+      ResponseMessage: `Simulated ${iso}`,
       RiskManagement: { ThreeDSecure: { AuthenticationStatus: status, Eci: '05' } },
     }),
   });
@@ -295,6 +296,12 @@ try {
       assert.equal(stored.status, 'declined');
       assert.equal(stored.declineReason, reason);
       assert.equal(fake.transactions.get(transactionId).paymentCalls, 0);
+      // What Powertranz sent stays on the payment and in its history, to diagnose the rejection.
+      const sent = { isoResponseCode: post.iso || '3D0', message: `Simulated ${post.iso || '3D0'}`, authenticationStatus: post.status, eci: '05' };
+      assert.deepEqual(stored.bankResponse, sent, reason);
+      const declinedEvent = Object.values(stored.history || {}).find((entry) => entry.event === 'declined');
+      assert.deepEqual({ ...declinedEvent, at: 0 }, { at: 0, event: 'declined', by: 'powertranz', reason, ...sent }, reason);
+      assert.ok(!JSON.stringify(stored).includes(fake.tokenFor(transactionId)), 'no token kept');
     }
     const key = await newOrder('cust-a');
     await start('cust-a', key);

@@ -738,9 +738,19 @@ export const parseResponsePost = (fields = {}) => {
     orderKey: String(response.OrderIdentifier || '').trim(),
     transactionId: String(response.TransactionIdentifier || '').trim(),
     isoResponseCode: String(response.IsoResponseCode || '').toUpperCase(),
+    responseMessage: ptzMessage(response),
     threeDs: readThreeDs(response),
   };
 };
+
+// What Powertranz said on the post, without card data or tokens: kept on the
+// payment and in the function log so a rejected result can be diagnosed.
+const bankResponseOf = (post) => ({
+  isoResponseCode: post.isoResponseCode.replace(/[^A-Z0-9]/g, '').slice(0, 8),
+  message: post.responseMessage,
+  authenticationStatus: post.threeDs.status.replace(/[^A-Z]/g, '').slice(0, 2),
+  eci: post.threeDs.eci.replace(/[^0-9A-Za-z]/g, '').slice(0, 4),
+});
 
 const decideThreeDs = (post, settings) => {
   if (post.isoResponseCode === '3D1') {
@@ -775,15 +785,17 @@ export const completeBacPayment = async ({ database, config, fields, now = Date.
 
   const settings = await readBacSettings(database);
   const decision = decideThreeDs(post, settings);
+  const bankResponse = bankResponseOf(post);
   const owned = await transition(database, post.orderKey, [BAC_STATUS.AWAITING_CARD], BAC_STATUS.COMPLETING,
-    { updatedAt: now, threeDs: post.threeDs }, (current) => current.transactionId === post.transactionId);
+    { updatedAt: now, threeDs: post.threeDs, bankResponse }, (current) => current.transactionId === post.transactionId);
   if (!owned) return { ...base, outcome: 'stale' };
 
   if (!decision.proceed) {
     await paymentRef(database, post.orderKey).update({
       status: BAC_STATUS.DECLINED, declineReason: decision.reason, spiTokenHash: null, updatedAt: now,
     });
-    await logEvent(database, post.orderKey, 'declined', 'powertranz', { reason: decision.reason }, now);
+    await logEvent(database, post.orderKey, 'declined', 'powertranz', { reason: decision.reason, ...bankResponse }, now);
+    console.info('bac-payment-response: declined', JSON.stringify({ orderKey: post.orderKey, reason: decision.reason, ...bankResponse }));
     return { ...base, outcome: 'declined', reason: decision.reason };
   }
 
