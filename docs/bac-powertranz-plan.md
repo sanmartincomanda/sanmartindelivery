@@ -177,7 +177,9 @@ Cada paso dice quién lo hace y cuándo está listo.
 2. Crear la página alojada: Admin › Hosted Payment Page › buscar el comercio ›
    Create Hosted Payment Page › Page Template: Email › Create › Action › Editor ›
    nombre y color › Save. El correo del cliente debe quedar obligatorio.
-3. Mandarme el `PageSet` (empieza con `PTZ/`) y el `PageName`. No son secretos.
+3. Mandarme el `PageSet` y el `PageName`. No son secretos. El portal solo acepta
+   letras y números en el `PageSet` (sin `/`); el servidor acepta ese formato y
+   también `PTZ/<nombre>`.
 
 Las credenciales de pruebas que te llegaron por correo seguro se quedan con vos
 hasta el paso 7. No van en el chat.

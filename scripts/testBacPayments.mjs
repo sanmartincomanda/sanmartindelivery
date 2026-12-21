@@ -26,8 +26,8 @@ const BAC_ENV = {
   BAC_PTZ_BASE_URL: fake.url,
   BAC_PTZ_ID: PTZ_ID,
   BAC_PTZ_PASSWORD: PTZ_PASSWORD,
-  BAC_HPP_PAGESET: 'PTZ/sanmartin',
-  BAC_HPP_PAGENAME: 'pagos',
+  BAC_HPP_PAGESET: 'SanMartin',
+  BAC_HPP_PAGENAME: 'sanmartin1',
   BAC_CURRENCY: '558',
   BAC_TIMEOUT_MS: '600',
   BAC_RESPONSE_URL: 'https://lab.example/.netlify/functions/bac-payment-response',
@@ -206,7 +206,7 @@ try {
     assert.equal(sent.body.ThreeDSecure, true);
     assert.equal(sent.body.OrderIdentifier, key);
     assert.equal(sent.body.Source, undefined);
-    assert.deepEqual(sent.body.ExtendedData.HostedPage, { PageSet: 'PTZ/sanmartin', PageName: 'pagos' });
+    assert.deepEqual(sent.body.ExtendedData.HostedPage, { PageSet: 'SanMartin', PageName: 'sanmartin1' });
     assert.equal(sent.body.ExtendedData.MerchantResponseUrl, BAC_ENV.BAC_RESPONSE_URL);
     assert.deepEqual(
       [sent.body.BillingAddress.FirstName, sent.body.BillingAddress.LastName, sent.body.BillingAddress.EmailAddress],
@@ -734,7 +734,15 @@ try {
 
   await test('configuration: only the local simulator may replace the Powertranz address; missing keys stay private', async () => {
     assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_PTZ_BASE_URL: 'http://evil.example/api' }), /solo se permite para pruebas locales/);
-    assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_HPP_PAGESET: 'sanmartin' }), /PTZ\//);
+    // The portal stores the page set as letters and digits ("SanMartin"); PTZ/<name> is also accepted.
+    assert.equal(bac.getBacConfig({ ...BAC_ENV, BAC_HPP_PAGESET: 'SanMartin', BAC_HPP_PAGENAME: 'sanmartin1' }).pageSet, 'SanMartin');
+    assert.equal(bac.getBacConfig({ ...BAC_ENV, BAC_HPP_PAGESET: 'PTZ/SanMartin' }).pageSet, 'PTZ/SanMartin');
+    for (const pageSet of ['San Martin', 'PTZ/San/Martin', 'PTZ/', 'San-Martin', 'Sañ', '../x']) {
+      assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_HPP_PAGESET: pageSet }), /solo letras y números/, pageSet);
+    }
+    for (const pageName of ['san martin', 'a/b', '<x>']) {
+      assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_HPP_PAGENAME: pageName }), /BAC_HPP_PAGENAME/, pageName);
+    }
     assert.throws(() => bac.getBacConfig({ ...BAC_ENV, BAC_PTZ_ENV: 'live' }), /staging o production/);
     const production = bac.getBacConfig({ ...BAC_ENV, BAC_PTZ_ENV: 'production', BAC_PTZ_BASE_URL: '' });
     assert.equal(production.baseUrl, 'https://gateway.ptranz.com/api');

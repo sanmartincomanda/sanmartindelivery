@@ -74,7 +74,7 @@ export const startFakePowertranz = async ({
 
       if (req.method === 'POST' && path === '/spi/auth') {
         const valid = body?.TransactionIdentifier && Number(body.TotalAmount) > 0 && body.ThreeDSecure === true &&
-          String(body?.ExtendedData?.HostedPage?.PageSet || '').startsWith('PTZ/') && body?.ExtendedData?.MerchantResponseUrl && !body.Source;
+          /^(PTZ\/)?[A-Za-z0-9]+$/.test(String(body?.ExtendedData?.HostedPage?.PageSet || '')) && body?.ExtendedData?.MerchantResponseUrl && !body.Source;
         if (!valid) return reply(res, 400, { Errors: [{ Code: '400', Message: 'Invalid request' }] });
         const token = `spi_${crypto.randomBytes(12).toString('hex')}`;
         transactions.set(body.TransactionIdentifier, {

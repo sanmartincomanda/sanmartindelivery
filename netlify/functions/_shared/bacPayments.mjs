@@ -201,7 +201,10 @@ export const getBacConfig = (env = process.env, deploy = currentDeploy()) => {
     ['BAC_HPP_PAGENAME', config.pageName],
   ].filter(([, value]) => !value).map(([name]) => name);
   if (missing.length) fail(`Faltan variables de BAC: ${missing.join(', ')}.`, 503, 'BAC_NOT_CONFIGURED');
-  if (!config.pageSet.startsWith('PTZ/')) fail('BAC_HPP_PAGESET debe empezar con PTZ/.', 503, 'BAC_NOT_CONFIGURED');
+  // The merchant portal only takes letters and digits for the page set (some
+  // Powertranz examples show it as PTZ/<name>; both forms are accepted).
+  if (!/^(PTZ\/)?[A-Za-z0-9]+$/.test(config.pageSet)) fail('BAC_HPP_PAGESET debe ser solo letras y números, como en el portal de Powertranz.', 503, 'BAC_NOT_CONFIGURED');
+  if (!/^[A-Za-z0-9_-]+$/.test(config.pageName)) fail('BAC_HPP_PAGENAME debe ser letras, números, guion o guion bajo, sin espacios.', 503, 'BAC_NOT_CONFIGURED');
   if (!/^\d{3}$/.test(config.currency)) fail('BAC_CURRENCY debe ser un codigo numerico ISO 4217.', 503, 'BAC_NOT_CONFIGURED');
   if (!/^https:\/\//.test(config.responseUrl)) fail('BAC_RESPONSE_URL debe usar https.', 503, 'BAC_NOT_CONFIGURED');
   const originOf = (value) => { try { return new URL(value).origin; } catch { return ''; } };
