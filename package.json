@@ -65,6 +65,7 @@
     "test:bac-core": "node scripts/testBacCore.mjs",
     "test:bac-payments": "node scripts/testBacPayments.mjs",
     "test:bac-tienda": "node scripts/testBacTienda.mjs",
+    "test:csp": "node --test scripts/testContentSecurityPolicy.mjs",
     "test:kitchen-staff": "node scripts/testKitchenStaff.mjs",
     "sicar:bridge": "node scripts/sicarBridgeServer.mjs",
     "sicar:publish:combos": "node scripts/publishSicarStoreCombos.mjs",

@@ -12,6 +12,13 @@
 // It also checks that no card data ends up anywhere of ours: the database, the
 // functions' logs, the store's code or the store page.
 //
+// Every page of the QA build is served with the web's Content Security Policy,
+// report-only, as Netlify sends it (scripts/lib/contentSecurityPolicy.mjs, plus
+// the local emulators and the simulated Powertranz). Its reports go to the real
+// csp-report function. A step near the end checks that the only report is the
+// one we expect: the auto-submit script of the bank's RedirectData in the card
+// iframe.
+//
 //   VITE_QA_PROJECT_ID=demo-bac-tienda VITE_QA_AUTH_PORT=19370 VITE_QA_DATABASE_PORT=19371 \
 //     QA_OUT=/tmp/qa-bac-tienda npx vite build --config scripts/qa/vite.emulator.config.mjs
 //   npx firebase-tools emulators:exec --only auth,database --project demo-bac-tienda \
@@ -28,6 +35,7 @@ import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import { startFakePowertranz } from './qa/fakePowertranz.mjs';
+import { CSP_REPORT_PATH, buildContentSecurityPolicy } from './lib/contentSecurityPolicy.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -139,6 +147,7 @@ const db = getDatabase(app);
 // Imported after the default app exists: the functions reuse it.
 const { handler: bacHandler } = await import('../netlify/functions/bac-payment.mjs');
 const { handler: responseHandler } = await import('../netlify/functions/bac-payment-response.mjs');
+const { handler: cspReportHandler } = await import('../netlify/functions/csp-report.mjs');
 
 // ---------- Fake data ----------
 const PORT = 5186;
@@ -201,16 +210,46 @@ const anaOrders = async () => Object.entries((await value('orders')) || {}).filt
 
 // ---------- Static server for the QA build ----------
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
+// The production policy, report-only, plus the local stand-ins only: the
+// emulators and the simulated Powertranz (in production, Powertranz's origins
+// are already in it).
+const QA_CSP = () => buildContentSecurityPolicy({
+  extra: {
+    'connect-src': ['http://127.0.0.1:19370', 'http://127.0.0.1:19371', 'ws://127.0.0.1:19371'],
+    'frame-src': [fake.origin],
+    'form-action': [fake.origin],
+  },
+});
+let cspReportsReceived = 0;
 function serve(dir, port, pages = {}) {
   const server = http.createServer((request, response) => {
     const urlPath = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    if (urlPath === CSP_REPORT_PATH) {
+      // The real receiver. The local page stands for the store: the receiver
+      // only keeps reports from our own domains.
+      const chunks = [];
+      request.on('data', (chunk) => chunks.push(chunk));
+      request.on('end', async () => {
+        if (request.method === 'POST') cspReportsReceived += 1;
+        const answer = await cspReportHandler({
+          httpMethod: request.method,
+          headers: { 'content-type': request.headers['content-type'] || '', 'user-agent': request.headers['user-agent'] || '' },
+          body: Buffer.concat(chunks).toString('utf8').split(BASE).join(STORE_ORIGIN),
+        });
+        response.writeHead(answer.statusCode, answer.headers);
+        response.end(answer.body || '');
+      });
+      return undefined;
+    }
     if (pages[urlPath]) {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return response.end(pages[urlPath]());
     }
     let file = path.join(dir, urlPath);
     if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dir, 'index.html');
-    response.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    const headers = { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' };
+    if (file === path.join(dir, 'index.html')) headers['Content-Security-Policy-Report-Only'] = QA_CSP();
+    response.writeHead(200, headers);
     fs.createReadStream(file).pipe(response);
   });
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
@@ -224,6 +263,9 @@ const CORS = {
 };
 const problems = [];
 const results = [];
+// Violations each page saw (securitypolicyviolation), besides the reports: a
+// report can be lost when a test closes its window.
+const cspEvents = [];
 let bacCalls = [];
 
 const VIEWPORTS = {
@@ -291,9 +333,19 @@ async function openContext(browser, label, kind = 'phone') {
     if (['127.0.0.1', 'localhost'].includes(hostname) || url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('about:')) return route.continue();
     return route.abort();
   });
+  await context.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      const strip = (value) => String(value || '').split(/[?#]/)[0];
+      console.warn(`CSPV ${JSON.stringify({ directive: event.effectiveDirective, blocked: strip(event.blockedURI), page: strip(event.documentURI) })}`);
+    });
+  });
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(`${label} pageerror: ${error.message}`));
   page.on('console', (message) => {
+    if (message.text().startsWith('CSPV ')) {
+      cspEvents.push({ label, ...JSON.parse(message.text().slice(5)) });
+      return;
+    }
     // A frame the browser refused to show (frame-ancestors) shows up here.
     if (message.type() === 'error' && /Content Security Policy|frame-ancestors/i.test(message.text())) {
       problems.push(`${label} CSP: ${message.text().slice(0, 200)}`);
@@ -969,6 +1021,27 @@ try {
       await context.close();
     }
   }
+
+  // ---------------------------------------------------------------------
+  // Content Security Policy, report-only: the store, the card flow, Comanda
+  // and Delivery Manager ran under it. The only thing it would block is the
+  // auto-submit script of the bank's RedirectData, which runs inside the card
+  // iframe (about:srcdoc inherits the store's policy). Enforcing the policy
+  // waits for that to be solved (plan, step 7).
+  // ---------------------------------------------------------------------
+  startFlow();
+  await step('CSP report-only: the only report is the card iframe auto-submit script', async () => {
+    const reports = () => capturedLogs.filter((line) => line.startsWith('csp-report ')).map((line) => JSON.parse(line.slice('csp-report '.length)));
+    await waitFor(async () => reports().length > 0, 'a report from the card iframe', 5000);
+    const expected = (report) => report.page === 'about:' && report.blocked === 'inline' && /^script-src(-elem)?$/.test(report.directive);
+    const unexpectedReports = reports().filter((report) => !expected(report));
+    assert.equal(unexpectedReports.length, 0, `reports the policy should not cause: ${JSON.stringify(unexpectedReports.slice(0, 4))}`);
+    assert.ok(reports().every((report) => report.disposition === 'report'), 'report-only, nothing blocked');
+    // Seen in the pages: the same, and nothing on the store's own documents.
+    const unexpectedEvents = cspEvents.filter((event) => !(event.blocked === 'inline' && /^about(:|$)/.test(event.page)));
+    assert.equal(unexpectedEvents.length, 0, `what the policy would block besides the card iframe script: ${JSON.stringify(unexpectedEvents.slice(0, 4))}`);
+    assert.ok(cspEvents.length >= 1 && cspReportsReceived >= 1, 'both channels saw the card iframe script');
+  });
 
   // ---------------------------------------------------------------------
   // No card data anywhere of ours.

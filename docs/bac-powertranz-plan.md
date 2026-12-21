@@ -5,6 +5,7 @@ pasarela de BAC Credomatic, que procesa Powertranz. BAC se suma a los métodos
 actuales: Poket, tarjeta con POS al entregar y efectivo siguen igual.
 
 Estado: pasos 4, 5 y 6 hechos en la rama `feature/bac-powertranz`, sin publicar.
+También está lista la protección CSP en modo de solo aviso, que sale en el paso 9.
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -65,6 +66,11 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
 - **Registros:** las funciones no anotan datos de la tarjeta ni respuestas
   completas del banco.
 - **Reembolsos:** solo administradores.
+- **Política de seguridad de contenido (CSP):** le dice al navegador qué código
+  puede correr en nuestras páginas: solo el nuestro y el de unos pocos servicios
+  (Firebase, Google para iniciar sesión y mapas). Así, aunque alguien lograra
+  meter un script en la tienda, no podría leer ni cambiar el recuadro de la
+  tarjeta. Sale primero en modo de solo aviso (ver paso 9).
 
 **Cómo se comprueba**
 - `test:bac-tienda` paga con un Powertranz simulado que, como el real:
@@ -80,17 +86,17 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
 - Pruebas de mutación: si alguien guarda un dato de la tarjeta, lo anota en los
   registros, quita a Powertranz de los marcos permitidos o quita el límite
   diario, las pruebas fallan.
+- `test:csp` revisa la política (ver paso 9) y `test:bac-tienda` corre todo el
+  flujo con ella puesta.
 
 **Pendiente**
 - **Paso 7, en staging:**
   - confirmar el dominio exacto desde el que Powertranz muestra su página (si no
     es el de su API, se agrega en `BAC_FRAME_ANCESTORS`);
-  - confirmar que 3D Secure funciona dentro de las apps.
-- **Antes de encender (paso 9):** proteger la página de la tienda que contiene
-  el recuadro con una política de seguridad de contenido (CSP), para que el
-  navegador solo ejecute código de nuestro dominio. Hoy la tienda no carga
-  código de terceros, así que es viable. Se publica primero en modo de solo
-  aviso, para no romper la tienda, y se activa cuando no haya avisos.
+  - confirmar que 3D Secure funciona dentro de las apps;
+  - decidir cómo abrir la página del banco sin script en línea (ver paso 7).
+- **CSP:** lista en modo de solo aviso; sale en el paso 9 y se activa antes del
+  paso 12 (ver paso 9).
 - **Tarjetas guardadas:** no las hacemos. Si un día se quieren, se usa la
   tokenización de Powertranz: el banco guarda la tarjeta y nosotros solo una
   referencia que no sirve fuera de nuestra cuenta.
@@ -406,6 +412,12 @@ y yo corro las pruebas.
   - el dominio desde el que Powertranz muestra su página;
   - nuestra página de respuesta dentro de la suya;
   - 3D Secure dentro de las apps Android y iPhone.
+- **CSP:** lo único que la política bloquearía hoy es el script con el que la
+  respuesta de Powertranz (`RedirectData`) abre su página dentro del recuadro.
+  Con la respuesta real de staging se decide cómo abrirla sin ese script: leer
+  su formulario y enviarlo desde nuestro código. También se revisa si el desafío
+  de 3D Secure lleva el recuadro a otro dominio: se vería como un aviso de
+  `frame-src`, y ese dominio se agregaría.
 - **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en
   su portal.
 
@@ -425,6 +437,53 @@ Se verifican los 5 dominios y la tienda en teléfono. Nadie ve BAC todavía.
 La política de seguridad de contenido (CSP) sale en modo de solo aviso. Se activa
 antes del paso 12 si no hubo avisos.
 
+**La CSP, ya preparada en la rama:**
+- **Qué es:** el encabezado `Content-Security-Policy-Report-Only` en todas las
+  páginas de Netlify (tienda, admintv, cocina, driver y crm) y de Firebase
+  Hosting. El navegador no bloquea nada: solo avisa lo que bloquearía. Las
+  páginas funcionan igual que hoy.
+- **Qué permite:** nuestro código; Firebase (base, inicio de sesión, archivos);
+  Google para iniciar sesión, los mapas y sus tipos de letra; OpenStreetMap
+  para buscar direcciones; nuestras funciones de tienda y admintv; el puente de
+  SICAR en la computadora de la tienda; el mapa de Google incrustado; y la
+  página de Powertranz dentro del recuadro. Las imágenes pueden venir de cualquier
+  dirección https, porque los administradores pegan enlaces. No permite scripts
+  en línea ni `eval`, ni que otra página muestre las nuestras.
+- **Un solo origen:** `scripts/lib/contentSecurityPolicy.mjs` explica cada
+  dominio; `test:csp` revisa que `netlify.toml` y `firebase.json` lleven
+  exactamente ese texto.
+- **Los avisos:** llegan a la función `csp-report`, que anota una línea corta
+  en su registro de Netlify (la función `csp-report`). Guarda solo el dominio, la
+  regla, el archivo nuestro que lo causó y el tipo de navegador. No guarda
+  direcciones completas (pueden traer el número de pedido o el código del
+  banco), ni trozos de código, ni IP. No escribe en la base. Descarta los
+  avisos de extensiones del navegador y de páginas que no son nuestras, y anota
+  cada aviso repetido una sola vez cada 10 minutos.
+- **Costo:** cada aviso es una llamada a la función. Si la política está bien,
+  son pocos; si en los primeros días hubiera muchos, se quita el `report-uri` y
+  se revisa.
+- **Pruebas:**
+  - `test:csp`: 12 pruebas del texto, de que nada se bloquea todavía, de que
+    no se permiten scripts en línea, y de lo que guarda la función.
+  - `test:bac-tienda` (35 pasos) sirve la tienda, el pago con tarjeta, Comanda
+    y Delivery Manager con la política y comprueba que el único aviso es el
+    script del recuadro del banco.
+  - Un recorrido aparte, en el emulador, por 35 pantallas (las 19 de Delivery
+    Manager, Comanda, Cocina, Driver, CRM, la caja de puntos, las tres tiendas
+    y las páginas legales): 0 avisos. Un script inyectado a propósito sí se
+    detectó.
+  - Pruebas de mutación: si la política se activa antes de tiempo, si
+    Firebase y Netlify quedan distintos, si se permiten scripts en línea, si se
+    quita a Powertranz, si la función guarda direcciones completas, trozos de
+    código o avisos de otras páginas, o si a la política le falta un dominio que
+    la tienda usa, las pruebas fallan. Las 9 fallaron por la razón esperada.
+- **Lo que las pruebas no cubren:** Google Maps (en las pruebas no hay clave),
+  el inicio de sesión con Google y Apple, y la conexión de respaldo de Firebase.
+  Si alguno necesita algo más, lo dirán los avisos reales.
+- **Para activarla (antes del paso 12):** cambiar el nombre del encabezado a
+  `Content-Security-Policy`, cuando el recuadro ya no use script en línea y los
+  avisos de producción solo muestren cosas ajenas a nosotros.
+
 ### Paso 10. Pruebas en producción
 **Quién:** vos ponés las credenciales de producción en Netlify, y lo probamos
 juntos.
@@ -439,6 +498,8 @@ juntos.
 
 ### Paso 12. Encender para todos
 **Quién:** vos, desde AdminTV, un lunes a jueves fuera de horario.
+Antes, la CSP pasa de solo aviso a activa (ver paso 9), con su propia
+publicación y verificación.
 Revisamos juntos los primeros pedidos y los avisos del repaso automático.
 **Aquí la pasarela queda lista.**
 
