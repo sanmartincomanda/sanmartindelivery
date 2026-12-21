@@ -155,6 +155,63 @@ try {
     [`sicarQuoteQueue/${CASH1}`]: queueEntry(CASH1),
   }));
 
+  // Poket: only the server writes poketPayment. A customer can neither create
+  // an order that already looks paid nor touch the payment when cancelling:
+  // "Pagado" and the server's own reconciliation both read these fields.
+  const POKET1 = `${day}-GR-061`;
+  const POKET2 = `${day}-GR-062`;
+  const storeCancel = {
+    estado: 'Cancelado', canceladoPor: 'Cliente tienda virtual', canceladoOrigen: 'cliente',
+    canceladoDetalle: 'Anulado por cliente desde la tienda virtual', timestampCancelado: new Date().toISOString(),
+    timestampCanceladoMs: Date.now(), timestampFinalizado: Date.now(), timestamp: Date.now(),
+  };
+  const linkOrder = (extra = {}) => bacOrder({ metodoPago: 'LINK DE PAGO', paymentHold: null, paymentHoldSince: null, ...extra });
+  await deny('customer creates an order marked paid by Poket', set(ref(c2, `orders/${POKET1}`), linkOrder({ poketPayment: { paid: true } })));
+  await deny('customer creates an order with an authorized Poket status', set(ref(c2, `orders/${POKET1}`), linkOrder({ poketPayment: { status: 'Authorized' } })));
+  await deny('customer creates an order pointing at another paylink', set(ref(c2, `orders/${POKET1}`), linkOrder({ poketPayment: { paylinkId: 'paid-link-of-someone-else' } })));
+  await deny('customer creates an order with any other Poket field', set(ref(c2, `orders/${POKET1}`), linkOrder({ poketPayment: { note: 'x' } })));
+  await allow('customer creates an order without Poket fields', set(ref(c2, `orders/${POKET1}`), linkOrder()));
+  // Every field poket-paylink and poket-webhook write, so erasing any of them is checked.
+  const serverPoketPayment = {
+    provider: 'Poket', paylinkId: 'pl-own', externalLinkId: 'ext-own', permanentLink: 'https://poket.example/pl-own',
+    amount: 500, currency: 'NIO', status: 'InProgress', paid: false, expiresAt: '2026-12-03T20:00:00.000Z',
+    createdAt: '2026-12-03T19:00:00.000Z', updatedAt: '2026-12-03T19:05:00.000Z', providerStatus: 'Pending',
+    reconciledAt: '2026-12-03T19:04:00.000Z', paidAt: '', lastEventType: 'paylink.startpayment', tryId: 't1',
+    receivedAmount: 0, expectedAmount: 500, receivedCurrency: '', reference: '', authorizationCode: '',
+    cardLast4: '', cardBrand: '', errorCode: '', errorReason: '',
+  };
+  await ownerPut(`orders/${POKET2}`, {
+    storeBranchId: 'granada', estado: 'Pendiente', canal: 'tienda_virtual', cliente: 'Cliente dos', storeUserKey: 'c2', metodoPago: 'LINK DE PAGO',
+    poketPayment: serverPoketPayment,
+  });
+  await deny('customer cancels and marks the order paid', update(ref(c2, `orders/${POKET2}`), { ...storeCancel, 'poketPayment/paid': true }));
+  await deny('customer cancels and sets an authorized status', update(ref(c2, `orders/${POKET2}`), { ...storeCancel, 'poketPayment/status': 'Authorized' }));
+  await deny('customer cancels and swaps the paylink', update(ref(c2, `orders/${POKET2}`), { ...storeCancel, 'poketPayment/paylinkId': 'paid-link-of-someone-else' }));
+  await deny('customer cancels and adds a Poket field', update(ref(c2, `orders/${POKET2}`), { ...storeCancel, 'poketPayment/note': 'x' }));
+  for (const field of Object.keys(serverPoketPayment)) {
+    await deny(`customer cancels and erases poketPayment/${field}`, update(ref(c2, `orders/${POKET2}`), { ...storeCancel, [`poketPayment/${field}`]: null }));
+  }
+  await deny('customer cancels and erases the Poket payment', update(ref(c2, `orders/${POKET2}`), { ...storeCancel, poketPayment: null }));
+  await deny('customer cancels and replaces the Poket payment', update(ref(c2, `orders/${POKET2}`), {
+    ...storeCancel,
+    poketPayment: { provider: 'Poket', paylinkId: 'pl-own', status: 'Authorized', paid: true },
+  }));
+  await deny('customer cancels and adds a Poket payment', update(ref(c2, `orders/${POKET1}`), { ...storeCancel, poketPayment: { paid: true } }));
+  await deny('customer writes Poket fields directly', set(ref(c2, `orders/${POKET2}/poketPayment/paid`), true));
+  await allow('customer cancels a Poket order the way the store does', update(ref(c2, `orders/${POKET2}`), storeCancel));
+  await allow('customer cancels an order without Poket the way the store does', update(ref(c2, `orders/${POKET1}`), storeCancel));
+  await allow('operator updates a Poket order', update(ref(op, `orders/${POKET2}`), { estado: 'En preparación', 'poketPayment/updatedAt': 'x' }));
+  await allow('admin writes the Poket payment', update(ref(admin, `orders/${POKET2}/poketPayment`), { status: 'Authorized', paid: true }));
+  const afterPoket = (await get(ref(admin, `orders/${POKET2}`))).val();
+  assert.equal(afterPoket.estado, 'En preparación');
+  assert.equal(afterPoket.poketPayment.paid, true);
+  const poketRule = JSON.parse(await readFile('firebase.database.rules.json', 'utf8')).rules.orders.$orderId.poketPayment?.['.validate'] || '';
+  assert.deepEqual(
+    [...poketRule.matchAll(/newData\.child\('([^']+)'\)/g)].map((match) => match[1]).sort(),
+    Object.keys(serverPoketPayment).sort(),
+    'the rule lists exactly the fields the server writes'
+  );
+
   // Order counters: each role only advances the numbering it uses.
   await allow('operator starts the Granada counter', set(ref(op, `orderCounters/${day}`), 1));
   await allow('operator advances the Ruta counter', set(ref(op, 'orderCounters/rutaSanMartin'), 1));

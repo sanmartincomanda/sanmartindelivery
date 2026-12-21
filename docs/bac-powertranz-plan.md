@@ -7,6 +7,7 @@ actuales: Poket, tarjeta con POS al entregar y efectivo siguen igual.
 Estado: pasos 4, 5 y 6 hechos en la rama `feature/bac-powertranz`, sin publicar.
 También está lista la protección CSP en modo de solo aviso, que sale en el paso 9,
 y el recuadro de la tarjeta ya abre la página del banco sin script en línea.
+La corrección de reglas de Poket del paso 8 está lista en la rama, sin publicar.
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -438,6 +439,18 @@ y yo corro las pruebas.
 - Permisos del nuevo lugar del estado de pago.
 - Corrección de un hallazgo: hoy un cliente puede crear un pedido que diga
   "Pagado con Poket", porque las reglas no le impiden escribir ese dato.
+  **Lista en la rama, sin publicar.** Con la corrección, solo el servidor
+  escribe el pago de Poket de un pedido. El cliente no puede crear un pedido con
+  ese dato, y al anular no puede cambiarlo, agregarle nada ni borrarlo. El
+  personal sigue igual.
+  - También cierra dos caminos más que encontré. Si el cliente escribía el número
+    de otro enlace de Poket ya pagado, nuestro servidor lo consultaba y marcaba
+    el pedido como pagado. Y el aviso de Poket daba por bueno un "pagado" escrito
+    por el cliente aunque el pago real fallara.
+  - Pruebas en el emulador: 42 casos nuevos, entre ellos borrar cada uno de los 25
+    datos que guarda el servidor. Rompí la regla de 6 maneras y las 6 fallaron.
+  - Si el servidor empieza a guardar un dato nuevo del pago de Poket, hay que
+    sumarlo a la regla y a la prueba.
 
 **Listo cuando:** las reglas estén publicadas y verificadas.
 
