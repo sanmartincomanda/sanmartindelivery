@@ -1,0 +1,109 @@
+/* BAC card payment panel in Comanda › Pedidos (BacStaffPayment.jsx). */
+.lp-root .lp-bac {
+  --lp-bac-tone: #46566a;
+  --lp-bac-bg: var(--lp-surface-2);
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--lp-line);
+  border-left: 4px solid var(--lp-bac-tone);
+  border-radius: 8px;
+  background: var(--lp-bac-bg);
+}
+
+.lp-root .lp-bac[data-tone="info"] { --lp-bac-tone: #0039a6; --lp-bac-bg: var(--lp-blue-tint); }
+.lp-root .lp-bac[data-tone="ok"] { --lp-bac-tone: #08704c; --lp-bac-bg: #e3f5ec; }
+.lp-root .lp-bac[data-tone="warn"] { --lp-bac-tone: #7f4c00; --lp-bac-bg: #fff3dc; }
+.lp-root .lp-bac[data-tone="danger"] { --lp-bac-tone: #8d1d2c; --lp-bac-bg: #f7edef; }
+
+.lp-root .lp-bac__head {
+  display: grid;
+  gap: 2px;
+  color: var(--lp-text-2);
+}
+
+.lp-root .lp-bac__label {
+  color: var(--lp-bac-tone);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.lp-root .lp-bac__head strong {
+  color: var(--lp-text);
+  font-family: var(--lp-display);
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+.lp-root .lp-bac__notice {
+  margin: 0;
+  color: var(--lp-bac-tone);
+  font-weight: 700;
+}
+
+.lp-root .lp-bac__lookup {
+  margin: 0;
+  color: var(--lp-text-2);
+  font-size: 13px;
+}
+
+.lp-root .lp-bac__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lp-root .lp-bac__form {
+  display: grid;
+  gap: 8px;
+}
+
+.lp-root .lp-bac__form label {
+  display: grid;
+  gap: 4px;
+  color: var(--lp-text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lp-root .lp-bac__form fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.lp-root .lp-bac__form legend {
+  width: 100%;
+  margin-bottom: 4px;
+  color: var(--lp-text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lp-root .lp-bac__form fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--lp-text);
+  font-size: 14px;
+}
+
+.lp-root .lp-bac__form input[type="number"],
+.lp-root .lp-bac__form textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--lp-line-strong);
+  border-radius: 8px;
+  background: var(--lp-surface);
+  color: var(--lp-text);
+  font: inherit;
+}
+
+.lp-root .lp-bac__form textarea {
+  resize: vertical;
+}

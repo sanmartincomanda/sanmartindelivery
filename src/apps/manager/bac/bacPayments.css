@@ -1,0 +1,224 @@
+/*
+ * Delivery Manager › Pagos con tarjeta. Loaded only with this screen; uses
+ * the shared tokens of internalTheme.css and manager.css (sm-*, dm-*).
+ */
+.bp-page .bp-pad {
+  padding: 14px 16px;
+}
+
+.bp-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+.bp-body > p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--sm-text-2);
+}
+
+.bp-body > p strong {
+  color: var(--sm-text);
+}
+
+.bp-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+
+.bp-facts div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bp-facts dt {
+  color: var(--sm-muted);
+  font-size: var(--sm-fs-xs);
+  font-weight: 600;
+}
+
+.bp-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.bp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bp-actions--end {
+  justify-content: flex-end;
+}
+
+.bp-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--sm-r-sm);
+  font-weight: 600;
+}
+
+.bp-notice--ok {
+  background: var(--st-ready-bg);
+  color: var(--st-ready-fg);
+}
+
+.bp-notice--error {
+  background: var(--st-cancel-bg);
+  color: var(--st-cancel-fg);
+}
+
+.bp-page > .sm-panel > .bp-notice--error {
+  margin: 12px 16px;
+}
+
+.bp-notice--info {
+  background: var(--sm-blue-tint);
+  color: var(--sm-blue);
+}
+
+.bp-error {
+  color: var(--sm-danger);
+  font-size: var(--sm-fs-xs);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.bp-form {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.bp-form > p {
+  margin: 0;
+}
+
+.bp-form .sm-input[aria-invalid="true"] {
+  border-color: var(--sm-danger);
+}
+
+.bp-people,
+.bp-review {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp-people {
+  border: 1px solid var(--sm-line);
+  border-radius: var(--sm-r-sm);
+}
+
+.bp-people li,
+.bp-review li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+}
+
+.bp-people li + li,
+.bp-review li + li {
+  border-top: 1px solid var(--sm-line);
+}
+
+.bp-people li > span,
+.bp-review__main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bp-people small,
+.bp-review small {
+  color: var(--sm-text-2);
+  overflow-wrap: anywhere;
+}
+
+/* index.css gives every button a top margin; these rows center theirs. */
+.bp-people .sm-btn,
+.bp-search .sm-btn {
+  margin: 0;
+}
+
+.bp-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+}
+
+.bp-search .sm-field {
+  flex: 1 1 260px;
+}
+
+.bp-search .sm-input {
+  margin-bottom: 0;
+}
+
+.bp-search > .sm-btn {
+  margin-top: 24px;
+}
+
+.bp-review {
+  border-top: 1px solid var(--sm-line);
+}
+
+.bp-review li {
+  padding: 12px 16px;
+}
+
+.bp-review li[data-overdue] {
+  background: var(--st-cancel-bg);
+}
+
+.bp-review__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--sm-muted);
+  font-size: var(--sm-fs-xs);
+}
+
+.bp-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.bp-sheet {
+  display: grid;
+  gap: 12px;
+}
+
+.bp-sheet p {
+  margin: 0;
+}
+
+.bp-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.bp-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.bp-check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+}

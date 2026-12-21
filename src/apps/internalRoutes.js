@@ -41,6 +41,8 @@ const COMANDA_PATHS = { pedidos: '/comanda', cocina: '/comanda/cocina', nuevo: '
  *   users       -> ConfiguracionView mode="users" (usuarios, cocina, preparadores, entregadores)
  *   goldInvoices -> Puntos por factura (new: Miembro Gold with SICAR invoices,
  *                   docs/gold-sicar-qr-plan.md; admin only)
+ *   bacPayments -> Pagos con tarjeta (new: BAC switch, margin, test accounts
+ *                  and payments to review, docs/bac-powertranz-plan.md; admin only)
  * `legacy` is the AdminTV view that showed it before.
  */
 export const MANAGER_GROUPS = Object.freeze([
@@ -107,6 +109,7 @@ export const MANAGER_GROUPS = Object.freeze([
     tools: [
       { id: 'sucursales', label: 'Sucursales y entrega', screen: 'store:sucursales', roles: ['admin'] },
       { id: 'ruta', label: 'Ruta San Martín', screen: 'store:ruta_san_martin', roles: ['admin'] },
+      { id: 'pagos', label: 'Pagos con tarjeta', screen: 'bacPayments', roles: ['admin'] },
     ],
   },
   {

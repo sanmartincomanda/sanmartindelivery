@@ -11,11 +11,17 @@ const BAC_API_URL = `${BAC_FUNCTION_ORIGIN}/.netlify/functions/bac-payment`;
 // Where the bank's result page comes from: only its messages are listened to.
 export const BAC_RESPONSE_ORIGIN = new URL(BAC_FUNCTION_ORIGIN).origin;
 
-const request = async (action, payload = {}) => {
+// Comanda calls the same function on the staff domain, like its other
+// functions (staffSecurity.js).
+const BAC_STAFF_API_URL = `${String(
+  import.meta.env.VITE_STAFF_API_ORIGIN || 'https://admintv.sanmartinsr.com'
+).replace(/\/$/, '')}/.netlify/functions/bac-payment`;
+
+const request = async (action, payload = {}, url = BAC_API_URL) => {
   const user = auth.currentUser;
   if (!user) throw Object.assign(new Error('Inicia sesion para pagar con tarjeta.'), { code: 'SESSION_REQUIRED' });
   const idToken = await user.getIdToken();
-  const response = await fetch(BAC_API_URL, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, ...payload }),
@@ -59,3 +65,6 @@ export const subscribeBacPayment = (orderKey, onData) => {
     () => onData(null),
   );
 };
+
+// Staff (Comanda). The server checks the role and the order's branch on each one.
+export const bacStaffAction = (action, orderKey, payload = {}) => request(action, { ...payload, orderKey }, BAC_STAFF_API_URL);

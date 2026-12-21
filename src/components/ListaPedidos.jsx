@@ -21,6 +21,9 @@ import {
   roundStoreQuantity,
 } from '../services/storeOrderEditor';
 import StoreOrderDetails from './StoreOrderDetails';
+import { BacPaymentPanel, BacPaymentTag, isBacStaffOrder, useBacAutoActions, useBacOrderPayments } from './BacStaffPayment';
+import { bacStaffAction } from '../services/bacPayments';
+import { bacTotalBrakeMessage } from '../services/bacStaffPayment';
 import { getOrderTraceChannelLabel } from '../services/orderTraceability.js';
 import { getOrderPreparerName } from '../services/kitchenStaff';
 import { isWrongPinError, verifyStaffPin } from '../services/staffSecurity.js';
@@ -277,7 +280,11 @@ function usePhoneLayout() {
 const readDetailFromHistory = () =>
   typeof window !== 'undefined' ? window.history.state?.[DETAIL_HISTORY_KEY] || null : null;
 
-export default function ListaPedidos({ pedidos = [] }) {
+export default function ListaPedidos({ pedidos = [], isAdmin = false }) {
+  // BAC card payments: one listener per BAC order; Comanda charges what is
+  // ready and releases what was cancelled (BacStaffPayment.jsx).
+  const bacPayments = useBacOrderPayments(pedidos);
+  useBacAutoActions(pedidos, bacPayments);
   const [orderScope, setOrderScope] = useState('delivery');
   const [filtro, setFiltro] = useState('por_enviar');
   const [modalRepartidor, setModalRepartidor] = useState(null);
@@ -420,6 +427,9 @@ export default function ListaPedidos({ pedidos = [] }) {
         return { ...item, cantidadReal: roundStoreQuantity(parsedQuantity) };
       });
       const patch = buildStoreActualQuantitiesPatch(pedido, nextItems);
+      // Paid by card: a total above what the bank reserved is not saved.
+      const brake = isBacStaffOrder(pedido) ? bacTotalBrakeMessage(bacPayments[pedido.firebaseKey], patch.total) : '';
+      if (brake) throw new Error(brake);
       setStoreSyncEntry(pedido.firebaseKey, { busy: true, error: '', success: '' });
 
       await update(ref(database, `orders/${pedido.firebaseKey}`), patch);
@@ -585,7 +595,13 @@ export default function ListaPedidos({ pedidos = [] }) {
       return;
     }
 
-    const confirmCancel = window.confirm(`Quieres anular el pedido #${formatOrderNumber(pedido)}?`);
+    const bacPayment = isBacStaffOrder(pedido) ? bacPayments[pedido.firebaseKey] : null;
+    const bacNote = bacPayment?.status === 'authorized'
+      ? '\nSe libera la reserva en la tarjeta del cliente.'
+      : bacPayment?.status === 'captured'
+        ? '\nLa tarjeta ya se cobró: un administrador tiene que hacer el reembolso.'
+        : '';
+    const confirmCancel = window.confirm(`Quieres anular el pedido #${formatOrderNumber(pedido)}?${bacNote}`);
     if (!confirmCancel) return;
 
     const nowMs = Date.now();
@@ -615,6 +631,12 @@ export default function ListaPedidos({ pedidos = [] }) {
     if (pedido?.firstOrderReward?.reservationId) {
       reconcileFirstOrderRewards().catch((error) => {
         console.warn('La devolución de la regalía quedó pendiente de conciliación:', error);
+      });
+    }
+    if (bacPayment?.status === 'authorized') {
+      // The sweep releases it too if this call fails.
+      bacStaffAction('void', pedido.firebaseKey).catch((error) => {
+        console.warn('La liberación de la tarjeta quedó para el repaso:', error?.code || error?.message);
       });
     }
   };
@@ -842,6 +864,7 @@ export default function ListaPedidos({ pedidos = [] }) {
           </span>
           <span className="lp-row__meta">
             <PaymentTag pedido={pedido} />
+            {isBacStaffOrder(pedido) && <BacPaymentTag pedido={pedido} payment={bacPayments[pedido.firebaseKey]} />}
             <span className="lp-tag">{getOrderTraceChannelLabel(pedido)}</span>
             {view.pickupOrder && <span className="lp-tag">Retiro en tienda</span>}
             {view.routeOrder && (
@@ -912,6 +935,12 @@ export default function ListaPedidos({ pedidos = [] }) {
         {isPoketPaymentConfirmed(pedido) && (
           <div className="lp-detail__badge">
             <PoketPaymentBadge order={pedido} />
+          </div>
+        )}
+
+        {isBacStaffOrder(pedido) && (
+          <div className="lp-detail__badge">
+            <BacPaymentPanel pedido={pedido} payment={bacPayments[pedido.firebaseKey]} isAdmin={isAdmin} />
           </div>
         )}
 

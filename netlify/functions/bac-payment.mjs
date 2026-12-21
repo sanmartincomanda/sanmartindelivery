@@ -36,8 +36,16 @@ const fail = (message, statusCode, code) => {
   throw error;
 };
 
-export const handler = async (event) => {
+// Comanda calls from the staff domains (src/services/bacPayments.js).
+const STAFF_ORIGINS = new Set(['https://admintv.sanmartinsr.com', 'https://cocina.sanmartinsr.com']);
+const bacCorsHeaders = (event) => {
   const headers = corsHeaders(event);
+  const origin = String(event?.headers?.origin || event?.headers?.Origin || '').trim();
+  return STAFF_ORIGINS.has(origin) ? { ...headers, 'Access-Control-Allow-Origin': origin } : headers;
+};
+
+export const handler = async (event) => {
+  const headers = bacCorsHeaders(event);
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers, body: '' };
   if (event.httpMethod !== 'POST') return jsonResponse(405, { error: 'Metodo no permitido', code: 'METHOD_NOT_ALLOWED' }, headers);
 

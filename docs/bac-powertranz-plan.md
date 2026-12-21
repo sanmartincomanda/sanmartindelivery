@@ -4,7 +4,7 @@ Plan para cobrar con tarjeta en la tienda (web, Android y iPhone) usando la
 pasarela de BAC Credomatic, que procesa Powertranz. BAC se suma a los métodos
 actuales: Poket, tarjeta con POS al entregar y efectivo siguen igual.
 
-Estado: pasos 4 y 5 hechos en la rama `feature/bac-powertranz`, sin publicar.
+Estado: pasos 4, 5 y 6 hechos en la rama `feature/bac-powertranz`, sin publicar.
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -317,25 +317,80 @@ todavía no se cobraron.
   enlace "Volver a la tienda".
 - **Paso 6:** los pedidos anulados por falta de pago gastan un número. Comanda
   va a ver saltos en la numeración; conviene mostrarlos aparte como "anulado:
-  tarjeta no autorizada".
+  tarjeta no autorizada" (sigue pendiente, ver paso 6).
 
 ### Paso 6. Comanda y AdminTV
-**Quién:** yo.
-- **Comanda:**
-  - marca de pago: esperando tarjeta, fondos reservados, cobrado, liberado o
-    rechazado;
-  - el freno del total;
-  - el cobro automático;
-  - la liberación al cancelar;
-  - el reembolso, solo para administradores.
-- **AdminTV:**
-  - el margen, en 10%;
-  - el interruptor de BAC, apagado;
-  - una lista de cuentas de prueba que pueden ver BAC antes de encenderlo para
-    todos.
+**Quién:** yo. **Estado:** hecho en la rama, sin publicar.
 
-**Listo cuando:** pasen las pruebas y la comparación visual muestre que nada más
-cambió.
+**Comanda › Pedidos** (solo en pedidos pagados con "Tarjeta en línea BAC"):
+- **Marca en la lista:** "Tarjeta · Reservado", "Cobrado", "Liberado",
+  "Reembolso parcial", "Revisar pago", "Tarjeta rechazada" o "Sin autorizar".
+  Los pedidos que esperan la tarjeta no aparecen (paso 5).
+- **Panel en el detalle del pedido:** cuánto se reservó, qué falta para cobrar
+  ("Se cobra solo cuando el pedido quede preparado con el total pesado", "Falta
+  guardar las cantidades reales", "Esperando la cotización de SICAR"), lo cobrado
+  y lo liberado, y los avisos del repaso.
+- **El freno del total:** si el total pesado pasa lo reservado, "Guardar
+  cantidades" no guarda y dice cuánto se reservó. Además, el servidor nunca cobra
+  más de lo reservado: marca el pago "El total pesado pasa lo reservado" y espera
+  a que alguien ajuste.
+- **El cobro automático:** cuando el pedido queda preparado, con el total pesado
+  guardado después de autorizar la tarjeta y la cotización de SICAR lista,
+  Comanda pide el cobro. Se cobra una sola vez aunque haya varias pantallas
+  abiertas. Si ninguna pantalla está abierta, el repaso cada 15 minutos lo hace.
+  Si un cobro falla, Comanda no lo repite; el repaso lo intenta hasta 3 veces
+  en total y después lo deja marcado "El cobro falló 3 veces" para que una
+  persona revise el portal y lo cobre desde el pedido.
+- **La liberación al cancelar:** al anular con el PIN, la confirmación avisa que
+  se libera la reserva, y Comanda la libera. Si el pedido ya se cobró, avisa que
+  falta el reembolso, y el pedido queda marcado "Tarjeta · Falta reembolso"
+  hasta que un administrador lo haga.
+- **Solo administradores:** reembolsar (total o parcial, con motivo), liberar
+  sin cobrar (con motivo) y anotar lo que dice el portal de Powertranz en un pago
+  trabado. Cualquier persona de la tienda puede consultar el estado en
+  Powertranz. El servidor revisa el permiso de cada acción: esconder un botón no
+  es un permiso.
+- Solo se escucha el pago de cada pedido BAC de la lista: no se descargan todos
+  los pagos.
+
+**Delivery Manager › Operación › Pagos con tarjeta** (solo administradores):
+- **Interruptor:** apagado. Encenderlo pide confirmar que ya se probó con las
+  cuentas de prueba y dice qué cambia para los clientes.
+- **Margen de la reserva:** 10%, de 0 a 30, solo en productos que se pesan.
+- **Pedidos programados:** de hoy a 3 días, de 0 a 3.
+- **Cuentas de prueba:** se buscan por correo, teléfono o código del cliente.
+  Ven BAC en la tienda aunque esté apagado.
+- **Pagos para revisar:** los trabados o marcados por el repaso, del más viejo
+  al más nuevo. Las acciones se hacen en el pedido, en Comanda.
+- Guarda solo `storePaymentSettings/bac`; la regla revisa cada campo. La opción
+  de aceptar tarjetas sin 3D Secure no aparece: se queda bloqueada, como se
+  decidió.
+
+**Pruebas:**
+- `test:bac-tienda`: 34 pasos. Los nuevos, en Comanda y Delivery Manager: la
+  marca, el freno, el cobro automático una sola vez, la liberación al anular con
+  PIN, el reembolso parcial de un administrador, que un operador no ve botones,
+  y la pantalla de configuración (margen, cuenta de prueba, encender y apagar).
+- `test:bac-payments`: 33 escenarios; el nuevo prueba que lo que guarda la
+  pantalla pasa las reglas y que las lecturas son acotadas.
+- `test:bac-core`: 22 grupos (los nuevos: lo que ve el personal, el freno y la
+  pantalla de configuración).
+- `test:internal-routes`: la herramienta nueva es solo para administradores.
+- Pruebas de mutación: se rompió a propósito el freno, el cobro automático, el
+  permiso de reembolso (en la lógica y en la pantalla), el cobro con un aviso
+  pendiente, el freno mientras carga y lo que guarda la configuración. Las 7
+  fallaron por la razón esperada.
+- Comparación con main (Comanda › Pedidos, detalle, Cocina y Delivery Manager,
+  en teléfono y computadora, con pedidos sin tarjeta): 0 píxeles de diferencia,
+  salvo la pestaña nueva "Pagos con tarjeta" en Operación. Las 10 acciones de
+  Pedidos (recoger, enviar, cambiar repartidor, cancelar envío, Ruta, cantidades,
+  editar, anular con PIN, total por WhatsApp y enlaces) dejan los pedidos
+  exactamente iguales que en main.
+
+**Pendiente:**
+- Los pedidos anulados por falta de pago siguen sin verse en Comanda, así que la
+  numeración tiene saltos. Si querés verlos aparte ("anulado: tarjeta no
+  autorizada"), lo agrego.
 
 ### Paso 7. Pruebas reales en staging de Powertranz
 **Quién:** vos ponés las credenciales de pruebas en las variables del laboratorio,

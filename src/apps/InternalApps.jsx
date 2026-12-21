@@ -21,6 +21,7 @@ const BaseDatosView = lazy(() => import('../components/BaseDatosView'));
 const CrmView = lazy(() => import('../components/CrmView'));
 // New screen built on the shared theme (not an AdminTV screen): no legacy frame.
 const GoldInvoicesScreen = lazy(() => import('./manager/gold/GoldInvoicesScreen.jsx'));
+const BacPaymentsScreen = lazy(() => import('./manager/bac/BacPaymentsScreen.jsx'));
 
 const COMANDA_MODULES = { pedidos: 'lista', cocina: 'cocina', nuevo: 'ingreso' };
 
@@ -71,7 +72,7 @@ export function ComandaApp({
     );
   } else {
     content = (
-      <ListaPedidos pedidos={[...orders, ...carryoverRouteOrders]} onEnviarPedido={onEnviarPedido} />
+      <ListaPedidos pedidos={[...orders, ...carryoverRouteOrders]} onEnviarPedido={onEnviarPedido} isAdmin={isAdmin} />
     );
   }
 
@@ -156,6 +157,7 @@ export function ManagerApp({
     content = <ConfiguracionView key="manager-users" mode="users" username={username} />;
   }
   const isGoldInvoices = screenType === 'goldInvoices' && role === 'admin';
+  const isBacPayments = screenType === 'bacPayments' && role === 'admin';
 
   return (
     <ManagerShell
@@ -169,10 +171,10 @@ export function ManagerApp({
       role={role}
       onLogout={onLogout}
     >
-      {isGoldInvoices ? (
+      {isGoldInvoices || isBacPayments ? (
         <ScreenBoundary key={screenType}>
           <Suspense fallback={<ScreenLoading />}>
-            <GoldInvoicesScreen />
+            {isGoldInvoices ? <GoldInvoicesScreen /> : <BacPaymentsScreen />}
           </Suspense>
         </ScreenBoundary>
       ) : (

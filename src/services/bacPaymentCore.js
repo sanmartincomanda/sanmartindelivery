@@ -87,6 +87,32 @@ export const bacManaguaDate = (now = Date.now()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Managua', year: 'numeric', month: '2-digit', day: '2-digit' })
     .format(new Date(now));
 
+// The order's stage as the payment rules read it ("Listo" counts as prepared).
+export const bacOrderStage = (estado) => {
+  const stage = normalizeText(estado || 'Pendiente');
+  return stage === 'listo' ? 'preparado' : stage;
+};
+export const isBacOrderCancelled = (order) => ['cancel', 'anulad'].some((word) => bacOrderStage(order?.estado).includes(word));
+
+// Whether the final weighed total can be charged now. Comanda asks it to charge
+// as soon as an order is ready; the server asks again before charging. The
+// final total must have been saved after the card was authorized: a total the
+// customer wrote when creating the order never counts.
+export const bacCaptureReadiness = (payment, order, now = Date.now()) => {
+  if (!payment || payment.status !== 'authorized') return { ready: false, reason: 'NOT_AUTHORIZED' };
+  if (!order || isBacOrderCancelled(order)) return { ready: false, reason: 'ORDER_CANCELLED' };
+  if (!['preparado', 'enviado', 'entregado'].includes(bacOrderStage(order.estado))) return { ready: false, reason: 'NOT_PREPARED' };
+  if (order.totalAproximado !== false) return { ready: false, reason: 'TOTAL_NOT_FINAL' };
+  const finalAt = Date.parse(String(order.totalActualizadoAt || ''));
+  if (!Number.isFinite(finalAt) || finalAt <= Number(payment.authorizedAt || 0)) return { ready: false, reason: 'TOTAL_NOT_FINAL' };
+  if (String(order.sicarQuote?.status || '') === 'pending') return { ready: false, reason: 'SICAR_PENDING' };
+  const total = roundBacMoney(order.total);
+  if (!(total > 0)) return { ready: false, reason: 'NOTHING_TO_CAPTURE' };
+  if (total > Number(payment.reservedAmount) + 0.004) return { ready: false, reason: 'OVER_LIMIT', total };
+  if (now > Number(payment.captureDeadline || 0)) return { ready: false, reason: 'AUTHORIZATION_EXPIRED', total };
+  return { ready: true, total };
+};
+
 export const bacScheduleAllowed = (scheduledDeliveryDate, todayIso, maxScheduleDays = BAC_DEFAULT_MAX_SCHEDULE_DAYS) => {
   const match = String(scheduledDeliveryDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const today = String(todayIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);

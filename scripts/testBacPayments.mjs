@@ -4,9 +4,10 @@ import { initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { getDatabase as getAdminDatabase } from 'firebase-admin/database';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { initializeApp, deleteApp } from 'firebase/app';
-import { connectDatabaseEmulator, equalTo, get, getDatabase, orderByChild, query, ref, set } from 'firebase/database';
+import { connectDatabaseEmulator, equalTo, get, getDatabase, limitToFirst, orderByChild, query, ref, serverTimestamp, set } from 'firebase/database';
 import { startFakePowertranz } from './qa/fakePowertranz.mjs';
 import { bacManaguaDate } from '../src/services/bacPaymentCore.js';
+import { bacReviewRows, buildBacSettingsWrite, customerFromRecord, normalizeBacAdminSettings } from '../src/apps/manager/bac/bacAdminModel.js';
 
 // BAC card payments (netlify/functions/bac-payment*.mjs) against the Firebase
 // emulator and a local simulated Powertranz (scripts/qa/fakePowertranz.mjs).
@@ -635,6 +636,20 @@ try {
     // A payment being completed is never cancelled under the customer's feet.
     assert.deepEqual([await val(`orders/${stuck}/estado`), await val(`orders/${stuck}/paymentHold`)], ['Pendiente', 'bac']);
 
+    // Declined three times: flagged, and the sweep stops charging it.
+    const declined = await authorized();
+    await weigh(declined);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      fake.once('capture', 'decline');
+      await bac.sweepBacPayments({ database: adminDb, config, now: Date.now() + 60_000 });
+    }
+    const failed = await paymentOf(declined);
+    assert.deepEqual([failed.status, failed.captureAttempts, failed.attention.code], ['authorized', 3, 'CAPTURE_FAILED']);
+    const charges = fake.countCalls('/capture', (call) => call.body?.TransactionIdentifier === failed.transactionId);
+    await bac.sweepBacPayments({ database: adminDb, config, now: Date.now() + 60_000 });
+    assert.equal(fake.countCalls('/capture', (call) => call.body?.TransactionIdentifier === failed.transactionId), charges, 'no fourth try');
+    assert.equal((await call('gr-kitchen', { action: 'capture', orderKey: declined })).body.outcome, 'captured', 'a person can still charge it');
+
     const late = await authorized();
     await weigh(late);
     await bac.sweepBacPayments({ database: adminDb, config, now: Date.now() + 97 * 3_600_000 });
@@ -670,6 +685,48 @@ try {
     await denied(set(ref(clientDb('cust-a'), 'storePaymentSettings/bac'), valid));
     await denied(set(ref(clientDb('gr-admin'), 'storePaymentSettings/bac'), valid));
     await denied(get(ref(clientDb('cust-a'), 'storePaymentSettings/bac')));
+    await adminDb.ref('storePaymentSettings/bac').set(SETTINGS);
+  });
+
+  await test('Delivery Manager: what the Pagos con tarjeta screen saves passes the rules', async () => {
+    const adminClient = clientDb('admin-1');
+    const settingsRef = ref(adminClient, 'storePaymentSettings/bac');
+    const write = async (changes) => {
+      const raw = (await get(settingsRef)).val();
+      await set(settingsRef, buildBacSettingsWrite(raw, changes, { uid: 'admin-1', now: serverTimestamp() }));
+      return normalizeBacAdminSettings((await get(settingsRef)).val());
+    };
+    await adminDb.ref('storePaymentSettings/bac').remove();
+    // First save on an empty node: the defaults, off.
+    let saved = await write({ marginPercent: 10, maxScheduleDays: 3 });
+    assert.deepEqual([saved.enabled, saved.marginPercent, saved.maxScheduleDays, saved.testers], [false, 10, 3, []]);
+    assert.ok(saved.updatedAt > 0);
+    saved = await write({ testers: { 'cust-tester': true } });
+    assert.deepEqual(saved.testers, ['cust-tester']);
+    saved = await write({ marginPercent: 12.5 });
+    assert.deepEqual([saved.marginPercent, saved.testers], [12.5, ['cust-tester']], 'saving the form keeps the test accounts');
+    saved = await write({ enabled: true });
+    assert.deepEqual([saved.enabled, saved.marginPercent], [true, 12.5]);
+    saved = await write({ enabled: false, testers: { 'cust-tester': false } });
+    assert.deepEqual([saved.enabled, saved.testers], [false, []]);
+    const stored = (await adminDb.ref('storePaymentSettings/bac').get()).val();
+    assert.equal(stored.updatedBy, 'admin-1');
+    assert.equal(stored.testers, undefined);
+    // A branch admin cannot save it, even with the same write.
+    await denied(set(ref(clientDb('gr-admin'), 'storePaymentSettings/bac'), buildBacSettingsWrite(stored, { enabled: true }, { uid: 'gr-admin', now: Date.now() })));
+    // The review list and the customer search are bounded, indexed reads an admin can make.
+    await adminDb.ref('storePayments/bac/order-review').set({ status: 'verifying', pendingOperation: 'capture', reservedAmount: 100, storeBranchId: 'granada', updatedAt: 5 });
+    await adminDb.ref('storePayments/bac/order-flag').set({ status: 'authorized', reservedAmount: 80, attention: { code: 'OVER_LIMIT', at: 7 }, storeBranchId: 'granada' });
+    await adminDb.ref('storePayments/bac/order-fine').set({ status: 'authorized', reservedAmount: 60, storeBranchId: 'granada' });
+    const lists = await Promise.all(['verifying', 'needs_review', 'authorized'].map(async (status) =>
+      (await get(query(ref(adminClient, 'storePayments/bac'), orderByChild('status'), equalTo(status), limitToFirst(20)))).val()));
+    const mine = bacReviewRows(lists).map((row) => row.key).filter((key) => key.startsWith('order-'));
+    assert.deepEqual(mine, ['order-review', 'order-flag'], 'stuck and flagged, oldest first; a fine reserve is not listed');
+    await denied(get(query(ref(clientDb('gr-admin'), 'storePayments/bac'), orderByChild('status'), equalTo('verifying'))));
+    await adminDb.ref('storeUsers/cust-tester').update({ email: 'prueba@sanmartin.test', codigo: 'SM-77', nombre: 'Cuenta de prueba', authUid: 'cust-tester' });
+    const found = (await get(query(ref(adminClient, 'storeUsers'), orderByChild('email'), equalTo('prueba@sanmartin.test'), limitToFirst(3)))).val();
+    assert.deepEqual(Object.entries(found).map(([key, value]) => customerFromRecord(key, value).uid), ['cust-tester']);
+    await denied(get(query(ref(clientDb('cust-a'), 'storeUsers'), orderByChild('email'), equalTo('prueba@sanmartin.test'))));
     await adminDb.ref('storePaymentSettings/bac').set(SETTINGS);
   });
 

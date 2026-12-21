@@ -36,6 +36,7 @@ import {
   BAC_PAYMENT_HOLD,
   BAC_PAYMENT_HOLD_CLOSED,
   BAC_SWITCH_METHODS,
+  bacCaptureReadiness,
   bacManaguaDate,
   bacOrderDeadline,
   computeBacReserve,
@@ -822,21 +823,8 @@ export const completeBacPayment = async ({ database, config, fields, now = Date.
 // ---------------------------------------------------------------------------
 // Capture: charge the final weighed total.
 
-export const captureReadiness = (payment, order, now = Date.now()) => {
-  if (!payment || payment.status !== BAC_STATUS.AUTHORIZED) return { ready: false, reason: 'NOT_AUTHORIZED' };
-  if (!order || isCancelledOrder(order)) return { ready: false, reason: 'ORDER_CANCELLED' };
-  if (!['preparado', 'enviado', 'entregado'].includes(stageOf(order.estado))) return { ready: false, reason: 'NOT_PREPARED' };
-  if (order.totalAproximado !== false) return { ready: false, reason: 'TOTAL_NOT_FINAL' };
-  // The final total must have been saved after the authorization (see header).
-  const finalAt = Date.parse(String(order.totalActualizadoAt || ''));
-  if (!Number.isFinite(finalAt) || finalAt <= Number(payment.authorizedAt || 0)) return { ready: false, reason: 'TOTAL_NOT_FINAL' };
-  if (String(order.sicarQuote?.status || '') === 'pending') return { ready: false, reason: 'SICAR_PENDING' };
-  const total = roundMoney(order.total);
-  if (!(total > 0)) return { ready: false, reason: 'NOTHING_TO_CAPTURE' };
-  if (total > Number(payment.reservedAmount) + 0.004) return { ready: false, reason: 'OVER_LIMIT', total };
-  if (now > Number(payment.captureDeadline || 0)) return { ready: false, reason: 'AUTHORIZATION_EXPIRED', total };
-  return { ready: true, total };
-};
+// Shared with Comanda (src/services/bacPaymentCore.js).
+export const captureReadiness = bacCaptureReadiness;
 
 export const captureBacPayment = async ({ database, config, orderKey, by = 'system', now = Date.now(), fetchImpl }) => {
   if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
@@ -1112,6 +1100,12 @@ export const sweepBacPayments = async ({ database, config, now = Date.now(), fet
         continue;
       }
       const readiness = captureReadiness(payment, order, now);
+      // After 3 declined charges (CAPTURE_FAILED) a person decides; staff can
+      // still charge from Comanda once they checked the portal.
+      if (readiness.ready && Number(payment.captureAttempts || 0) >= BAC_DEFAULTS.maxCaptureAttempts) {
+        summary.waiting++;
+        continue;
+      }
       if (readiness.ready || ['OVER_LIMIT', 'AUTHORIZATION_EXPIRED'].includes(readiness.reason)) {
         const result = await captureBacPayment({ database, config, orderKey, by: 'sweep', now, fetchImpl });
         if (result.outcome === 'captured') summary.captured++;

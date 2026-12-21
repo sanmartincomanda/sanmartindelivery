@@ -70,6 +70,10 @@ assert.ok(!builtCode.includes('comanda-digital-ac1ec'), 'The QA build must not c
 const STORE_ORIGIN = 'https://tienda.sanmartinsr.com';
 const BAC_API = `${STORE_ORIGIN}/.netlify/functions/bac-payment`;
 const BAC_RESPONSE = `${STORE_ORIGIN}/.netlify/functions/bac-payment-response`;
+const STAFF_ORIGIN = 'https://admintv.sanmartinsr.com';
+const STAFF_BAC_API = `${STAFF_ORIGIN}/.netlify/functions/bac-payment`;
+const STAFF_SECURITY_API = `${STAFF_ORIGIN}/.netlify/functions/staff-security`;
+const CANCEL_PIN = '2468';
 const PTZ_ID = 'fake-merchant-id';
 const PTZ_PASSWORD = 'fake-password-never-stored';
 const escapeAttribute = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -168,9 +172,9 @@ const heldOrder = (key, { minutesAgo = 2, total = 380 } = {}) => {
   };
 };
 
-async function seed({ enabled, orders = {} }) {
+async function seed({ enabled, orders = {}, payments = {} }) {
   await db.ref().set({
-    userRoles: { [ANA.uid]: { role: 'client' }, 'qa-admin': { role: 'admin', username: 'admin' } },
+    userRoles: { [ANA.uid]: { role: 'client' }, 'qa-admin': { role: 'admin', username: 'admin' }, 'qa-operator': { role: 'operator', username: 'operador' } },
     storeUsers: {
       [ANA.uid]: { nombre: ANA.nombre, email: ANA.email, telefono: ANA.telefono, codigo: ANA.codigo, authUid: ANA.uid, direccion: 'Calle QA, Granada' },
     },
@@ -179,15 +183,17 @@ async function seed({ enabled, orders = {} }) {
     storePaymentSettings: { bac: { enabled, marginPercent: 10, maxScheduleDays: 3 } },
     storeRewardSettings: { enabled: false },
     ...(Object.keys(orders).length ? { orders } : {}),
+    ...(Object.keys(payments).length ? { storePayments: { bac: payments } } : {}),
   });
 }
 
 async function ensureUser() {
-  for (const uid of [ANA.uid, 'qa-admin']) {
+  for (const uid of [ANA.uid, 'qa-admin', 'qa-operator']) {
     try { await auth.deleteUser(uid); } catch { /* first run */ }
   }
   await auth.createUser({ uid: ANA.uid, email: ANA.email, password: PASSWORD });
   await auth.createUser({ uid: 'qa-admin', email: 'admin@admin.auth.sanmartinsr.local', password: PASSWORD });
+  await auth.createUser({ uid: 'qa-operator', email: 'operador@admin.auth.sanmartinsr.local', password: PASSWORD });
 }
 
 const value = async (key) => (await db.ref(key).get()).val();
@@ -226,22 +232,39 @@ const VIEWPORTS = {
 };
 
 async function openContext(browser, label, kind = 'phone') {
-  const context = await browser.newContext({ ...VIEWPORTS[kind], timezoneId: 'America/Managua', locale: 'es-NI' });
+  // Screenshots for people are sharper (BAC_TIENDA_SHOTS); the check itself is the same.
+  const scale = process.env.BAC_TIENDA_SHOTS && kind === 'desktop' ? { deviceScaleFactor: 2 } : {};
+  const context = await browser.newContext({ ...VIEWPORTS[kind], ...scale, timezoneId: 'America/Managua', locale: 'es-NI' });
   await context.route('**/*', async (route) => {
     const request = route.request();
     const url = request.url();
     const target = url.split(/[?#]/)[0];
-    if (target === BAC_API) {
+    if (target === BAC_API || target === STAFF_BAC_API) {
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
       const body = request.postData() || '';
       try { bacCalls.push(JSON.parse(body).action); } catch { bacCalls.push('?'); }
       const authorization = request.headers().authorization;
       const response = await bacHandler({
         httpMethod: request.method(),
-        headers: { origin: STORE_ORIGIN, 'x-nf-client-connection-ip': '198.51.100.30', ...(authorization ? { authorization } : {}) },
+        headers: {
+          origin: target === STAFF_BAC_API ? STAFF_ORIGIN : STORE_ORIGIN,
+          'x-nf-client-connection-ip': '198.51.100.30',
+          ...(authorization ? { authorization } : {}),
+        },
         body,
       });
+      // Staff calls answer only the AdminTV origin; the QA page is local.
       return route.fulfill({ status: response.statusCode, headers: { ...CORS, 'Content-Type': 'application/json' }, body: response.body || '' });
+    }
+    if (target === STAFF_SECURITY_API) {
+      // The cancel PIN (staff-security has its own tests): a fixed QA PIN.
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const ok = JSON.parse(request.postData() || '{}').pin === CANCEL_PIN;
+      return route.fulfill({
+        status: ok ? 200 : 403,
+        headers: { ...CORS, 'Content-Type': 'application/json' },
+        body: JSON.stringify(ok ? { ok: true } : { error: 'PIN incorrecto.', code: 'WRONG_PIN' }),
+      });
     }
     if (target === BAC_RESPONSE) {
       // The bank's page posts here inside the iframe: the real response page.
@@ -675,6 +698,252 @@ try {
       }, page);
     } finally {
       await context.close();
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Comanda with card orders: the mark, the brake, charging on its own,
+  // releasing on cancel and the refund, for admins only.
+  // ---------------------------------------------------------------------
+  {
+    const RESERVED = 410; // 300 lb product + 10%, 80 by unit
+    const READY = `${today}-GR-710`;
+    const CANCEL = `${today}-GR-711`;
+    const CHARGED = `${today}-GR-712`;
+    const cardOrder = (key) => ({ ...heldOrder(key, { minutesAgo: 20 }), paymentHold: null, paymentHoldSince: null, totalAproximado: true });
+    const authorizedPayment = (key, { minutesAgo = 15 } = {}) => {
+      const at = Date.now() - minutesAgo * 60_000;
+      const transactionId = `qa-tx-${key}`;
+      fake.transactions.set(transactionId, {
+        id: transactionId, orderId: key, amount: RESERVED, currency: '558', state: 'authorized', captured: 0, refunded: 0, token: `spi_qa_${key}`, paymentCalls: 1,
+      });
+      return {
+        provider: 'bac', orderKey: key, storeUserKey: ANA.uid, storeBranchId: 'granada', currency: '558', environment: 'staging',
+        reservedAmount: RESERVED, transactionId, status: 'authorized', authorizedAt: at, authorizedAmount: RESERVED,
+        captureDeadline: at + 96 * 3_600_000, createdAt: at, updatedAt: at, cardBrand: 'Visa',
+      };
+    };
+    const chargedPayment = () => {
+      const payment = authorizedPayment(CHARGED, { minutesAgo: 90 });
+      const transaction = fake.transactions.get(payment.transactionId);
+      Object.assign(transaction, { state: 'captured', captured: 395 });
+      return { ...payment, status: 'captured', capturedAmount: 395, releasedAmount: 15, capturedAt: Date.now() - 30 * 60_000 };
+    };
+    await seed({
+      enabled: false,
+      orders: {
+        [READY]: cardOrder(READY),
+        [CANCEL]: cardOrder(CANCEL),
+        [CHARGED]: { ...cardOrder(CHARGED), estado: 'Entregado', total: 395, totalAproximado: false },
+      },
+      payments: { [READY]: authorizedPayment(READY), [CANCEL]: authorizedPayment(CANCEL), [CHARGED]: chargedPayment() },
+    });
+    const staffLogin = async (page, username) => {
+      await page.goto(`${BASE}/`);
+      await page.waitForSelector('input[placeholder="Usuario"]', { timeout: 20000 });
+      await page.fill('input[placeholder="Usuario"]', username);
+      await page.fill('input[type="password"]', PASSWORD);
+      await page.click('button[type="submit"]');
+      await page.waitForFunction(() => window.location.pathname !== '/', null, { timeout: 20000 });
+    };
+    const row = (page, number) => page.locator('.lp-row').filter({ has: page.locator('.lp-row__number', { hasText: new RegExp(`^#${number}$`) }) });
+    const openDetail = async (page, number) => {
+      await row(page, number).locator('.lp-row__open').click();
+      await page.locator('.lp-detail__head h2', { hasText: `#${number}` }).waitFor({ timeout: 10000 });
+      return page.locator('.lp-bac');
+    };
+    const payment = (key) => value(`storePayments/bac/${key}`);
+
+    startFlow();
+    bacCalls = [];
+    const { context, page } = await openContext(browser, 'comanda-card', 'desktop');
+    const dialogs = [];
+    page.on('dialog', async (dialog) => {
+      dialogs.push(dialog.message());
+      if (dialog.type() === 'prompt') return dialog.accept(CANCEL_PIN);
+      return dialog.accept();
+    });
+    try {
+      await step('Comanda marks card orders: reserved, waiting for the weighed total', async () => {
+        await staffLogin(page, 'admin');
+        await page.goto(`${BASE}/comanda`);
+        await page.waitForSelector('text=Por enviar', { timeout: 20000 });
+        await expectText(row(page, 'GR-710').locator('.lp-row__meta'), 'Tarjeta · Reservado');
+        await expectText(row(page, 'GR-711').locator('.lp-row__meta'), 'Tarjeta · Reservado');
+        const panel = await openDetail(page, 'GR-710');
+        await expectText(panel, 'Fondos reservados C$410.00');
+        await expectText(panel, 'Se cobra solo cuando el pedido quede preparado con el total pesado.');
+        await panel.getByRole('button', { name: 'Liberar sin cobrar' }).waitFor();
+        assert.equal(await panel.getByRole('button', { name: /^Cobrar/ }).count(), 0, 'nothing to charge yet');
+        assert.ok(!bacCalls.includes('capture') && !bacCalls.includes('void'), `no action yet: ${bacCalls}`);
+        await shot(page, 'comanda-card-reserved');
+      }, page);
+
+      await step('the brake: a weighed total above the reserve is not saved', async () => {
+        const before = await value(`orders/${READY}`);
+        await page.getByLabel('Cantidad real de LOMO DE RES QA en lb').fill('1.5'); // 450 + 80 = 530 > 410
+        await page.getByRole('button', { name: 'Guardar cantidades y sincronizar SICAR' }).click();
+        const expected = 'El total pesado (C$530.00) pasa lo reservado en la tarjeta (C$410.00). Ajustá las cantidades: no se puede cobrar más de lo reservado.';
+        await waitFor(() => dialogs.includes(expected) || null, 'the brake message');
+        await expectText(page.locator('.lp-message--error'), expected);
+        const after = await value(`orders/${READY}`);
+        assert.deepEqual([after.total, after.totalAproximado, after.totalActualizadoAt ?? null], [before.total, true, null], 'order unchanged');
+        assert.equal((await payment(READY)).status, 'authorized');
+        await shot(page, 'comanda-card-brake');
+        await page.getByLabel('Cantidad real de LOMO DE RES QA en lb').fill('1');
+      }, page);
+
+      await step('a prepared order with its weighed total is charged on its own, once', async () => {
+        // What Cocina and the SICAR quote leave on the order.
+        await db.ref(`orders/${READY}`).update({
+          estado: 'Preparado', total: 395, totalAproximado: false, totalActualizadoAt: new Date().toISOString(), sicarQuote: { status: 'synced' },
+        });
+        const charged = await waitFor(async () => {
+          const current = await payment(READY);
+          return current?.status === 'captured' ? current : null;
+        }, 'the capture');
+        assert.deepEqual([charged.capturedAmount, charged.releasedAmount], [395, 15]);
+        const transaction = fake.transactions.get(charged.transactionId);
+        assert.deepEqual([transaction.state, transaction.captured], ['captured', 395]);
+        const panel = page.locator('.lp-bac');
+        await expectText(panel, 'Cobrado C$395.00');
+        await expectText(panel, 'Liberado C$15.00 · Visa');
+        await expectText(row(page, 'GR-710').locator('.lp-row__meta'), 'Tarjeta · Cobrado');
+        await page.waitForTimeout(1500);
+        assert.equal(bacCalls.filter((action) => action === 'capture').length, 1, `captured once: ${bacCalls}`);
+        assert.equal(fake.countCalls('/capture', (call) => call.body?.TransactionIdentifier === charged.transactionId), 1);
+        await shot(page, 'comanda-card-charged');
+      }, page);
+
+      await step('cancelling a card order releases the reserve, with the PIN', async () => {
+        const panel = await openDetail(page, 'GR-711');
+        await expectText(panel, 'Fondos reservados C$410.00');
+        await page.locator('.lp-more > summary', { hasText: 'Más acciones' }).click();
+        await page.getByRole('button', { name: 'Anular Pedido' }).click();
+        const released = await waitFor(async () => {
+          const current = await payment(CANCEL);
+          return current?.status === 'voided' ? current : null;
+        }, 'the release');
+        assert.equal(fake.transactions.get(released.transactionId).state, 'voided');
+        assert.ok(dialogs.some((text) => text.includes('Se libera la reserva en la tarjeta del cliente.')), 'the confirm says it');
+        assert.equal((await value(`orders/${CANCEL}`)).estado, 'Cancelado');
+        assert.equal(fake.countCalls('/void', (call) => call.body?.TransactionIdentifier === released.transactionId), 1, 'released once');
+      }, page);
+
+      await step('refund: an admin refunds part of a charged order, with a reason', async () => {
+        await page.getByRole('button', { name: /^Entregados/ }).first().click().catch(() => {});
+        await row(page, 'GR-712').waitFor({ timeout: 10000 });
+        const panel = await openDetail(page, 'GR-712');
+        await expectText(panel, 'Cobrado C$395.00');
+        await panel.getByRole('button', { name: 'Reembolsar' }).click();
+        const form = panel.locator('form');
+        await form.getByLabel(/Monto/).fill('50');
+        await form.getByRole('button', { name: 'Reembolsar' }).click();
+        await expectText(panel, 'Escribí el motivo (al menos 5 letras).');
+        await form.getByLabel('Motivo').fill('Cliente devolvió una salsa');
+        await shot(page, 'comanda-card-refund-form');
+        await form.getByRole('button', { name: 'Reembolsar' }).click();
+        await expectText(panel, 'Reembolso parcial hecho.');
+        const refunded = await payment(CHARGED);
+        assert.deepEqual([refunded.status, refunded.refundedAmount], ['captured', 50]);
+        assert.equal(fake.transactions.get(refunded.transactionId).refunded, 50);
+        await expectText(panel, 'Reembolsado C$50.00');
+        await expectText(row(page, 'GR-712').locator('.lp-row__meta'), 'Tarjeta · Reembolso parcial');
+        await shot(page, 'comanda-card-refunded');
+      }, page);
+    } finally {
+      await context.close();
+    }
+
+    startFlow();
+    const operator = await openContext(browser, 'comanda-operator', 'desktop');
+    try {
+      await step('an operator sees the payment but cannot refund or release it', async () => {
+        await staffLogin(operator.page, 'operador');
+        await operator.page.goto(`${BASE}/comanda`);
+        await operator.page.waitForSelector('text=Por enviar', { timeout: 20000 });
+        await operator.page.getByRole('button', { name: /^Entregados/ }).first().click().catch(() => {});
+        await row(operator.page, 'GR-712').waitFor({ timeout: 10000 });
+        const panel = await openDetail(operator.page, 'GR-712');
+        await expectText(panel, 'Cobrado C$395.00');
+        assert.equal(await panel.locator('button').count(), 0, 'no buttons for an operator');
+        // The server refuses it too (testBacPayments: refund by kitchen staff is 403).
+        assert.equal((await payment(CHARGED)).refundedAmount, 50, 'nothing more refunded');
+      }, operator.page);
+    } finally {
+      await operator.context.close();
+    }
+
+    // -------------------------------------------------------------------
+    // Delivery Manager › Operación › Pagos con tarjeta.
+    // -------------------------------------------------------------------
+    startFlow();
+    await db.ref(`storePayments/bac/${today}-GR-713`).set({
+      provider: 'bac', orderKey: `${today}-GR-713`, storeBranchId: 'granada', status: 'verifying', pendingOperation: 'capture',
+      reservedAmount: 260, updatedAt: Date.now() - 20 * 60_000, attention: { code: 'VERIFY_CAPTURE', at: Date.now() - 20 * 60_000 },
+    });
+    const manager = await openContext(browser, 'manager-bac', 'desktop');
+    try {
+      const screen = manager.page.locator('[data-screen="bac-payments"]');
+      const panel = (id) => manager.page.locator(`section:has(> .sm-panel__head #${id})`);
+      await step('Delivery Manager › Pagos con tarjeta: off, 10%, 3 days', async () => {
+        await staffLogin(manager.page, 'admin');
+        await manager.page.getByRole('button', { name: 'Operación' }).click();
+        await manager.page.locator('.dm-tools').getByRole('button', { name: 'Pagos con tarjeta' }).click();
+        await manager.page.waitForURL(/\/operacion\/pagos$/);
+        await screen.waitFor({ timeout: 20000 });
+        await expectText(panel('bp-switch').locator('.sm-status'), 'Apagado');
+        await expectText(panel('bp-switch'), 'Nadie ve la tarjeta BAC en la tienda.');
+        await expectText(panel('bp-switch'), '10% en productos que se pesan');
+        await expectText(panel('bp-switch'), 'De hoy a 3 días');
+        await expectText(panel('bp-review'), 'Powertranz no confirmó el cobro.');
+        await expectText(panel('bp-review'), `${today}-GR-713`);
+        await shot(manager.page, 'manager-bac');
+      }, manager.page);
+
+      await step('Delivery Manager: margin saved, a test account added', async () => {
+        const margin = panel('bp-settings').getByLabel(/Margen de la reserva/);
+        await margin.fill('40');
+        await panel('bp-settings').getByRole('button', { name: 'Guardar configuración' }).click();
+        await expectText(panel('bp-settings'), 'Escribí un número entre 0 y 30');
+        await margin.fill('12');
+        await panel('bp-settings').getByRole('button', { name: 'Guardar configuración' }).click();
+        await expectText(panel('bp-settings'), 'Configuración guardada.');
+        const saved = await value('storePaymentSettings/bac');
+        assert.deepEqual([saved.enabled, saved.marginPercent, saved.maxScheduleDays, saved.updatedBy], [false, 12, 3, 'qa-admin']);
+        await panel('bp-testers').getByLabel('Agregar una cuenta').fill(ANA.email.toUpperCase());
+        await panel('bp-testers').getByRole('button', { name: 'Buscar' }).click();
+        await expectText(panel('bp-testers'), ANA.nombre);
+        await panel('bp-testers').getByRole('button', { name: 'Agregar' }).click();
+        await expectText(panel('bp-testers'), 'Cuenta de prueba agregada.');
+        assert.deepEqual((await value('storePaymentSettings/bac')).testers, { [ANA.uid]: true });
+        assert.equal((await value('storePaymentSettings/bac')).marginPercent, 12, 'the margin stays');
+        await expectText(panel('bp-switch'), 'Solo la cuenta de prueba ve la tarjeta BAC en la tienda.');
+        await shot(manager.page, 'manager-bac-tester');
+      }, manager.page);
+
+      await step('Delivery Manager: turning it on asks first, then off again', async () => {
+        await panel('bp-switch').getByRole('button', { name: 'Encender para todos…' }).click();
+        const sheet = manager.page.getByRole('dialog', { name: 'Encender la tarjeta BAC' });
+        await expectText(sheet, 'Se reserva el total más 12% en los productos que se pesan');
+        await sheet.getByRole('button', { name: 'Encender para todos' }).click();
+        await expectText(sheet, 'Marcá la casilla para confirmar.');
+        assert.equal((await value('storePaymentSettings/bac')).enabled, false, 'still off');
+        await sheet.getByRole('checkbox').check();
+        await shot(manager.page, 'manager-bac-switch');
+        await sheet.getByRole('button', { name: 'Encender para todos' }).click();
+        await sheet.waitFor({ state: 'detached' });
+        await expectText(panel('bp-switch').locator('.sm-status'), 'Encendido');
+        assert.equal((await value('storePaymentSettings/bac')).enabled, true);
+        await panel('bp-switch').getByRole('button', { name: 'Apagar para todos…' }).click();
+        const off = manager.page.getByRole('dialog', { name: 'Apagar la tarjeta BAC' });
+        await off.getByRole('button', { name: 'Apagar para todos' }).click();
+        await off.waitFor({ state: 'detached' });
+        const final = await value('storePaymentSettings/bac');
+        assert.deepEqual([final.enabled, final.marginPercent, final.testers], [false, 12, { [ANA.uid]: true }]);
+      }, manager.page);
+    } finally {
+      await manager.context.close();
     }
   }
 
