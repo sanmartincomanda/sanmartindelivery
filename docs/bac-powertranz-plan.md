@@ -439,16 +439,18 @@ y yo corro las pruebas.
 - Permisos del nuevo lugar del estado de pago.
 - Corrección de un hallazgo: hoy un cliente puede crear un pedido que diga
   "Pagado con Poket", porque las reglas no le impiden escribir ese dato.
-  **Lista en la rama, sin publicar.** Con la corrección, solo el servidor
-  escribe el pago de Poket de un pedido. El cliente no puede crear un pedido con
-  ese dato, y al anular no puede cambiarlo, agregarle nada ni borrarlo. El
-  personal sigue igual.
+  **Lista en la rama, sin publicar.** Con la corrección, solo el servidor y los
+  administradores escriben el pago de Poket de un pedido. El cliente no puede
+  crear un pedido con ese dato, y al anular no puede cambiarlo, agregarle nada
+  ni borrarlo. Operadores, cocina, repartidores y servicio siguen trabajando
+  el pedido, pero tampoco pueden tocar ese dato (ninguna pantalla lo hacía).
   - También cierra dos caminos más que encontré. Si el cliente escribía el número
     de otro enlace de Poket ya pagado, nuestro servidor lo consultaba y marcaba
     el pedido como pagado. Y el aviso de Poket daba por bueno un "pagado" escrito
     por el cliente aunque el pago real fallara.
-  - Pruebas en el emulador: 42 casos nuevos, entre ellos borrar cada uno de los 25
-    datos que guarda el servidor. Rompí la regla de 6 maneras y las 6 fallaron.
+  - Pruebas en el emulador: 67 casos nuevos, entre ellos borrar cada uno de los 25
+    datos que guarda el servidor y lo mismo para cada rol del personal. Rompí la
+    regla de 7 maneras y las 7 fallaron.
   - Si el servidor empieza a guardar un dato nuevo del pago de Poket, hay que
     sumarlo a la regla y a la prueba.
 

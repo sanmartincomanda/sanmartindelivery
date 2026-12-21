@@ -182,7 +182,7 @@ try {
   };
   await ownerPut(`orders/${POKET2}`, {
     storeBranchId: 'granada', estado: 'Pendiente', canal: 'tienda_virtual', cliente: 'Cliente dos', storeUserKey: 'c2', metodoPago: 'LINK DE PAGO',
-    poketPayment: serverPoketPayment,
+    repartidorCodigo: 'E-001', poketPayment: serverPoketPayment,
   });
   await deny('customer cancels and marks the order paid', update(ref(c2, `orders/${POKET2}`), { ...storeCancel, 'poketPayment/paid': true }));
   await deny('customer cancels and sets an authorized status', update(ref(c2, `orders/${POKET2}`), { ...storeCancel, 'poketPayment/status': 'Authorized' }));
@@ -200,7 +200,17 @@ try {
   await deny('customer writes Poket fields directly', set(ref(c2, `orders/${POKET2}/poketPayment/paid`), true));
   await allow('customer cancels a Poket order the way the store does', update(ref(c2, `orders/${POKET2}`), storeCancel));
   await allow('customer cancels an order without Poket the way the store does', update(ref(c2, `orders/${POKET1}`), storeCancel));
-  await allow('operator updates a Poket order', update(ref(op, `orders/${POKET2}`), { estado: 'En preparación', 'poketPayment/updatedAt': 'x' }));
+  // Staff who can edit the order still cannot touch the payment: only admins and the server.
+  for (const [role, db] of [['operator', op], ['kitchen', kit], ['driver', drv], ['service', svc]]) {
+    await deny(`${role} marks a Poket order paid`, update(ref(db, `orders/${POKET2}`), { 'poketPayment/paid': true }));
+    await deny(`${role} swaps the paylink`, update(ref(db, `orders/${POKET2}/poketPayment`), { paylinkId: 'paid-link-of-someone-else' }));
+    await deny(`${role} erases one Poket field`, update(ref(db, `orders/${POKET2}`), { 'poketPayment/status': null }));
+    await deny(`${role} erases the Poket payment`, update(ref(db, `orders/${POKET2}`), { poketPayment: null }));
+    await deny(`${role} removes the Poket payment`, remove(ref(db, `orders/${POKET2}/poketPayment`)));
+    await deny(`${role} creates a Poket payment`, update(ref(db, GR), { poketPayment: { paid: true } }));
+  }
+  await allow('operator updates a Poket order without touching the payment', update(ref(op, `orders/${POKET2}`), { estado: 'En preparación' }));
+  await allow('Granada admin writes the Poket payment', update(ref(bgr, `orders/${POKET2}/poketPayment`), { status: 'Authorized' }));
   await allow('admin writes the Poket payment', update(ref(admin, `orders/${POKET2}/poketPayment`), { status: 'Authorized', paid: true }));
   const afterPoket = (await get(ref(admin, `orders/${POKET2}`))).val();
   assert.equal(afterPoket.estado, 'En preparación');
