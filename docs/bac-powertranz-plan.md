@@ -5,7 +5,8 @@ pasarela de BAC Credomatic, que procesa Powertranz. BAC se suma a los métodos
 actuales: Poket, tarjeta con POS al entregar y efectivo siguen igual.
 
 Estado: pasos 4, 5 y 6 hechos en la rama `feature/bac-powertranz`, sin publicar.
-También está lista la protección CSP en modo de solo aviso, que sale en el paso 9.
+También está lista la protección CSP en modo de solo aviso, que sale en el paso 9,
+y el recuadro de la tarjeta ya abre la página del banco sin script en línea.
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -60,6 +61,13 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
   - hay que tener cuenta e iniciar sesión;
   - 5 intentos por pedido;
   - 8 intentos por cliente al día, sumando todos sus pedidos.
+- **Cómo se abre la página del banco:** la respuesta de Powertranz
+  (`RedirectData`) trae un formulario que abre su página. La tienda solo lo
+  lee, sin ejecutar nada, revisa que vaya a Powertranz (el servidor dice a qué
+  dominios) y envía su propia copia al recuadro vacío. El HTML del banco nunca
+  corre en nuestro dominio. Si la respuesta no trae un formulario hacia
+  Powertranz (otro sitio, una dirección `javascript:`, ningún formulario), no se
+  abre nada y el cliente ve "No pudimos abrir la página de pago de BAC".
 - **Página de respuesta:**
   - solo se deja mostrar dentro de la tienda, las apps y la página de Powertranz;
   - a la tienda le avisa solo el número de pedido y el resultado.
@@ -94,7 +102,7 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
   - confirmar el dominio exacto desde el que Powertranz muestra su página (si no
     es el de su API, se agrega en `BAC_FRAME_ANCESTORS`);
   - confirmar que 3D Secure funciona dentro de las apps;
-  - decidir cómo abrir la página del banco sin script en línea (ver paso 7).
+  - confirmar con la respuesta real que el recuadro abre la página (ver paso 7).
 - **CSP:** lista en modo de solo aviso; sale en el paso 9 y se activa antes del
   paso 12 (ver paso 9).
 - **Tarjetas guardadas:** no las hacemos. Si un día se quieren, se usa la
@@ -412,12 +420,14 @@ y yo corro las pruebas.
   - el dominio desde el que Powertranz muestra su página;
   - nuestra página de respuesta dentro de la suya;
   - 3D Secure dentro de las apps Android y iPhone.
-- **CSP:** lo único que la política bloquearía hoy es el script con el que la
-  respuesta de Powertranz (`RedirectData`) abre su página dentro del recuadro.
-  Con la respuesta real de staging se decide cómo abrirla sin ese script: leer
-  su formulario y enviarlo desde nuestro código. También se revisa si el desafío
-  de 3D Secure lleva el recuadro a otro dominio: se vería como un aviso de
-  `frame-src`, y ese dominio se agregaría.
+- **El recuadro:** la tienda ya abre la página del banco leyendo el formulario
+  de `RedirectData` y enviándolo desde nuestro código, sin script en línea. Con
+  la respuesta real de staging se confirma que el formulario se lee bien (las
+  pruebas cubren las dos formas comunes: con script y con `onload`). Si
+  Powertranz usara otro formato, el cliente vería "No pudimos abrir la página de
+  pago de BAC" y se ajusta el lector.
+- **CSP:** se revisa si el desafío de 3D Secure lleva el recuadro a otro
+  dominio: se vería como un aviso de `frame-src`, y ese dominio se agregaría.
 - **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en
   su portal.
 
@@ -465,9 +475,13 @@ antes del paso 12 si no hubo avisos.
 - **Pruebas:**
   - `test:csp`: 12 pruebas del texto, de que nada se bloquea todavía, de que
     no se permiten scripts en línea, y de lo que guarda la función.
-  - `test:bac-tienda` (35 pasos) sirve la tienda, el pago con tarjeta, Comanda
-    y Delivery Manager con la política y comprueba que el único aviso es el
-    script del recuadro del banco.
+  - `test:bac-tienda` (37 pasos) sirve la tienda, el pago con tarjeta, Comanda
+    y Delivery Manager con la política y comprueba que no bloquearía nada, ni
+    siquiera al abrir la página del banco. Un script plantado al final sí se
+    avisa, para saber que los avisos llegan.
+  - `test:bac-tienda` también prueba respuestas del banco que no se deben
+    abrir (otro sitio, `javascript:`, sin formulario): no se abre nada, nada se
+    envía a otro sitio, y al reintentar con una respuesta buena sí se abre.
   - Un recorrido aparte, en el emulador, por 35 pantallas (las 19 de Delivery
     Manager, Comanda, Cocina, Driver, CRM, la caja de puntos, las tres tiendas
     y las páginas legales): 0 avisos. Un script inyectado a propósito sí se
@@ -477,12 +491,17 @@ antes del paso 12 si no hubo avisos.
     quita a Powertranz, si la función guarda direcciones completas, trozos de
     código o avisos de otras páginas, o si a la política le falta un dominio que
     la tienda usa, las pruebas fallan. Las 9 fallaron por la razón esperada.
+  - Mutaciones del recuadro: si la tienda acepta un formulario hacia cualquier
+    sitio, si deja los atributos `onload` al leer (generan avisos), si el
+    servidor no dice los dominios del banco o acepta uno sin https, o si el
+    formulario no va al recuadro, las pruebas fallan. Las 7 fallaron por la
+    razón esperada; la que acepta cualquier sitio también la avisó la CSP.
 - **Lo que las pruebas no cubren:** Google Maps (en las pruebas no hay clave),
   el inicio de sesión con Google y Apple, y la conexión de respaldo de Firebase.
   Si alguno necesita algo más, lo dirán los avisos reales.
 - **Para activarla (antes del paso 12):** cambiar el nombre del encabezado a
-  `Content-Security-Policy`, cuando el recuadro ya no use script en línea y los
-  avisos de producción solo muestren cosas ajenas a nosotros.
+  `Content-Security-Policy`, cuando staging confirme el recuadro y los avisos de
+  producción solo muestren cosas ajenas a nosotros.
 
 ### Paso 10. Pruebas en producción
 **Quién:** vos ponés las credenciales de producción en Netlify, y lo probamos

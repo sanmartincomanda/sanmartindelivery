@@ -148,6 +148,15 @@ export const bacGatewayOrigin = (env = process.env) => {
   }
 };
 
+// Where Powertranz's hosted page may live: its gateway, plus BAC_FRAME_ANCESTORS
+// (comma-separated https origins) if staging shows the page on another domain.
+// The store opens the bank's page only on these, and our response page lets
+// only these (and the store) frame it.
+export const bacHostedPageOrigins = (env = process.env) => [...new Set([
+  bacGatewayOrigin(env),
+  ...String(env.BAC_FRAME_ANCESTORS || '').split(',').map((value) => value.trim()).filter((value) => /^https:\/\/[a-z0-9.-]+$/i.test(value)),
+].filter(Boolean))];
+
 export const getBacConfig = (env = process.env) => {
   const environment = String(env.BAC_PTZ_ENV || 'staging').trim().toLowerCase();
   if (!POWERTRANZ_BASE[environment]) fail('BAC_PTZ_ENV debe ser staging o production.', 503, 'BAC_NOT_CONFIGURED');
@@ -674,7 +683,11 @@ export const startBacPayment = async ({ database, config, uid, orderKey, now = D
       updatedAt: now,
     });
     await logEvent(database, orderKey, 'started', uid, { amount: reserve.reservedAmount }, now);
-    return { redirectData: String(data.RedirectData), ...publicPaymentView({ ...reserve, status: BAC_STATUS.AWAITING_CARD }) };
+    return {
+      redirectData: String(data.RedirectData),
+      hostedPageOrigins: bacHostedPageOrigins(),
+      ...publicPaymentView({ ...reserve, status: BAC_STATUS.AWAITING_CARD }),
+    };
   } finally {
     await release();
   }

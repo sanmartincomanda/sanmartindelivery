@@ -196,6 +196,8 @@ try {
     assert.equal(result.body.marginAmount, 50);
     assert.equal(result.body.reservedAmount, 700);
     assert.match(result.body.redirectData, /Pagina alojada de prueba/);
+    // Where the store may open the bank's page: only Powertranz (here, the fake).
+    assert.deepEqual(result.body.hostedPageOrigins, [new URL(fake.url).origin]);
     const sent = fake.calls.filter((entry) => entry.path === '/spi/auth').pop();
     assert.equal(sent.headers['powertranz-powertranzid'], PTZ_ID);
     assert.equal(sent.headers['powertranz-powertranzpassword'], PTZ_PASSWORD);
@@ -759,6 +761,14 @@ try {
     assert.deepEqual(
       frameAncestors({ BAC_PTZ_ENV: 'production', BAC_FRAME_ANCESTORS: 'https://hpp.ptranz.com, javascript:alert(1), http://plain.example, *' }),
       [...store, 'https://gateway.ptranz.com', 'https://hpp.ptranz.com'],
+    );
+    // The same list the store gets to open the bank's page, without the store.
+    const { bacHostedPageOrigins } = await import('../netlify/functions/_shared/bacPayments.mjs');
+    assert.deepEqual(bacHostedPageOrigins({ BAC_PTZ_ENV: 'production' }), ['https://gateway.ptranz.com']);
+    assert.deepEqual(bacHostedPageOrigins({ BAC_PTZ_ENV: 'staging', BAC_PTZ_BASE_URL: 'http://evil.example/api' }), []);
+    assert.deepEqual(
+      bacHostedPageOrigins({ BAC_PTZ_ENV: 'staging', BAC_FRAME_ANCESTORS: 'https://hpp.ptranz.com,javascript:x' }),
+      ['https://staging.ptranz.com', 'https://hpp.ptranz.com'],
     );
   });
 

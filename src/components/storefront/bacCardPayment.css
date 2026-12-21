@@ -34,3 +34,8 @@ html body .store-shell.storefront-retail .store-sheet-overlay.bac-sheet-overlay 
   html body .store-shell.storefront-retail .bac-sheet-overlay .store-sheet.bac-sheet { justify-self: center; max-width: 760px !important; }
 }
 .storefront-retail .bac-sheet .retail-screen-header > span { width: auto; min-width: 50px; white-space: nowrap; }
+
+/* The copy of the bank's form that opens its page in the frame: never shown. */
+.bac-hosted-form {
+  display: none !important;
+}

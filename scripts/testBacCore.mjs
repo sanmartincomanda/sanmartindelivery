@@ -22,6 +22,8 @@ import {
   parseCustomerSearch,
   validateBacForm,
 } from '../src/apps/manager/bac/bacAdminModel.js';
+import { readBacHostedForm, withoutEventHandlers } from '../src/services/bacHostedPage.js';
+import { JSDOM } from 'jsdom';
 
 let checks = 0;
 const check = (label, run) => {
@@ -280,6 +282,74 @@ check('payments to review: stuck or flagged, oldest first', () => {
   assert.match(rows[1].problem, /vence pronto/);
   assert.equal(rows[2].amount, 'C$100.00');
   assert.deepEqual(bacReviewRows([null, undefined, {}]), []);
+});
+
+// The bank's answer (RedirectData) is only read, never run: jsdom's DOMParser,
+// like the browser's, runs no scripts.
+const { DOMParser: JsdomParser } = new JSDOM('').window;
+const parseHtml = (html) => new JsdomParser().parseFromString(html, 'text/html');
+const PTZ = 'https://staging.ptranz.com';
+const readForm = (html, origins = [PTZ]) => readBacHostedForm(html, origins, parseHtml);
+
+check('the bank page: the form in Powertranz\'s answer, whatever submits it', () => {
+  const withScript = `<html><body><form id="f" method="POST" action="${PTZ}/api/spi/hpp?x=1">
+    <input type="hidden" name="SpiToken" value="tok-1"><input type="hidden" name="Empty">
+    <input type="submit" name="go" value="Ir"><input type="checkbox" name="off" value="1"><input type="checkbox" name="on" value="1" checked>
+    <textarea name="note">hola</textarea><select name="lang"><option value="es">es</option><option value="en" selected>en</option></select>
+    <input type="hidden" name="gone" value="x" disabled>
+  </form><script>document.getElementById('f').submit();</script></body></html>`;
+  assert.deepEqual(readForm(withScript), {
+    action: `${PTZ}/api/spi/hpp?x=1`,
+    method: 'post',
+    enctype: '',
+    fields: [['SpiToken', 'tok-1'], ['Empty', ''], ['on', '1'], ['note', 'hola'], ['lang', 'en']],
+  });
+  const withOnload = `<body onload="document.forms[0].submit()"><form action="${PTZ}/hpp" enctype="multipart/form-data"><input name="a" value="b"></form></body>`;
+  assert.deepEqual(readForm(withOnload), { action: `${PTZ}/hpp`, method: 'get', enctype: 'multipart/form-data', fields: [['a', 'b']] });
+  // The first form that goes to Powertranz wins; others are ignored.
+  const two = `<form action="https://evil.example/x"><input name="a" value="1"></form><form method="post" action="${PTZ}/ok"><input name="b" value="2"></form>`;
+  assert.deepEqual(readForm(two).fields, [['b', '2']]);
+});
+
+check('the bank page: event handlers are dropped before reading, values are kept', () => {
+  assert.equal(
+    withoutEventHandlers(`<body onload="document.forms[0].submit()" class=a><form ONSUBMIT='x()' action="${PTZ}/h?a=1&b=2"><input name="t" value="a onload=b > c" onfocus=z()></form><p>texto onload="no"</p></body>`),
+    `<body class=a><form action="${PTZ}/h?a=1&b=2"><input name="t" value="a onload=b > c"></form><p>texto onload="no"</p></body>`,
+  );
+  const read = readForm(`<body onload="go()"><form method="post" action="${PTZ}/h"><input name="t" value="x onclick=y" onfocus="z()"></form></body>`);
+  assert.deepEqual(read.fields, [['t', 'x onclick=y']]);
+  // What the browser's parser gets has no handlers left (Chromium would report them).
+  const given = [];
+  readBacHostedForm(`<body onload="go()"><form onsubmit="x()" action="${PTZ}/h"><img src=x onerror=y()></form></body>`, [PTZ], (html) => {
+    given.push(html);
+    return parseHtml(html);
+  });
+  assert.equal(given.length, 1);
+  assert.doesNotMatch(given[0], /\son[a-z]+\s*=/i, 'the parser got event handlers');
+});
+
+check('the bank page: nothing opens unless the form goes to Powertranz', () => {
+  const form = (action) => `<form method="post" action="${action}"><input type="hidden" name="SpiToken" value="t"></form><script>document.forms[0].submit()</script>`;
+  assert.equal(readForm(form('https://evil.example/hpp')), null, 'another site');
+  assert.equal(readForm(form('https://staging.ptranz.com.evil.example/hpp')), null, 'a look-alike');
+  assert.equal(readForm(form('http://staging.ptranz.com/hpp')), null, 'plain http');
+  assert.equal(readForm(form("javascript:parent.document.body.innerHTML='x'")), null, 'javascript:');
+  assert.equal(readForm(form('/hpp/relative')), null, 'a relative address would point at the store');
+  assert.equal(readForm(form('data:text/html,<script>alert(1)</script>')), null, 'data:');
+  assert.equal(readForm('<p>Hola</p><script>location = "https://evil.example"</script>'), null, 'no form');
+  assert.equal(readForm(''), null);
+  assert.equal(readForm(form(`${PTZ}/hpp`), []), null, 'the server named no origin');
+  assert.equal(readForm(form(`${PTZ}/hpp`), ['javascript:x', '*', 'https://*.ptranz.com']), null, 'bad origins are ignored');
+  assert.equal(readForm(form(`${PTZ}/hpp`) + 'x'.repeat(200_001)), null, 'too long');
+  const many = `<form action="${PTZ}/hpp">${'<input name="a" value="1">'.repeat(61)}</form>`;
+  assert.equal(readForm(many), null, 'too many fields');
+  // Local tests: the simulated Powertranz on 127.0.0.1.
+  assert.equal(readForm(form('http://127.0.0.1:4555/hpp/t'), ['http://127.0.0.1:4555']).action, 'http://127.0.0.1:4555/hpp/t');
+  // Parsing never runs the answer's scripts.
+  const { window } = new JSDOM('');
+  window.ran = false;
+  readBacHostedForm(`${form(`${PTZ}/hpp`)}<script>window.ran = true</script><img src=x onerror="window.ran = true">`, [PTZ], (html) => new window.DOMParser().parseFromString(html, 'text/html'));
+  assert.equal(window.ran, false);
 });
 
 console.log(`BAC core: ${checks} checks passed.`);

@@ -12,11 +12,17 @@ import {
   subscribeBacPayment,
   switchBacPaymentMethod,
 } from '../../services/bacPayments';
+import { readBacHostedForm } from '../../services/bacHostedPage';
 import './bacCardPayment.css';
 
 // The card payment of a BAC order (see src/services/bacPaymentCore.js): the
 // bank's secure page inside the store, the result, a new try or another
 // payment method. Card data is typed on the bank's page only.
+//
+// The bank's page opens in an empty, named iframe: the store reads the form in
+// Powertranz's answer (bacHostedPage.js) and submits its own copy into the
+// frame. The bank's HTML never runs on the store's origin, and no inline script
+// is needed.
 
 const DECLINE_COPY = {
   '3DS_FAILED': ['Tu banco no confirmó la tarjeta', 'Intenta de nuevo o elige otro método de pago.'],
@@ -56,7 +62,7 @@ function Mark({ tone }) {
 export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose, onFinished, Back, money }) {
   const orderKey = String(order?.firebaseKey || '').trim();
   const [phase, setPhase] = useState(mode === 'switch' ? 'switch' : 'starting');
-  const [redirectData, setRedirectData] = useState('');
+  const [hostedForm, setHostedForm] = useState(null);
   const [reserved, setReserved] = useState(0);
   const [declineReason, setDeclineReason] = useState('');
   const [errorText, setErrorText] = useState('');
@@ -65,6 +71,8 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
   const [busy, setBusy] = useState(false);
   const [closedByTime, setClosedByTime] = useState(true);
   const attempt = useRef(0);
+  const formRef = useRef(null);
+  const submittedFrame = useRef('');
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
 
@@ -92,13 +100,21 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
   const start = useCallback(async () => {
     const current = ++attempt.current;
     setPhase('starting');
-    setRedirectData('');
+    setHostedForm(null);
     setErrorText('');
     try {
       const result = await startBacCardPayment(orderKey);
       if (current !== attempt.current) return;
       setReserved(Number(result.reservedAmount || 0));
-      setRedirectData(String(result.redirectData || ''));
+      const form = readBacHostedForm(result.redirectData, result.hostedPageOrigins);
+      if (!form) {
+        // Not a form to Powertranz: open nothing.
+        console.warn('BAC: la respuesta del banco no trae un formulario de Powertranz.');
+        setErrorText('No pudimos abrir la página de pago de BAC. Intenta de nuevo o elige otro método de pago.');
+        setPhase('error');
+        return;
+      }
+      setHostedForm({ ...form, frame: `bac-frame-${current}` });
       setPhase('card');
     } catch (error) {
       if (current !== attempt.current) return;
@@ -126,6 +142,13 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
     if (mode === 'pay') start();
     return () => { attempt.current += 1; };
   }, [mode, start]);
+
+  // Once the empty frame is on the page, open the bank's page in it, once.
+  useEffect(() => {
+    if (phase !== 'card' || !hostedForm || submittedFrame.current === hostedForm.frame || !formRef.current) return;
+    submittedFrame.current = hostedForm.frame;
+    formRef.current.submit();
+  }, [phase, hostedForm]);
 
   // The payment record changes when the bank answers, wherever the answer came
   // from. While a page is opening, start() decides. 'completing' lasts a few
@@ -195,12 +218,30 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
                 <p>Te cobraremos solo el total final de tu pedido. Lo que no se use se libera según los tiempos de tu banco.</p>
               </div>
               <iframe
+                key={hostedForm?.frame}
+                name={hostedForm?.frame}
                 className="bac-frame"
                 title="Página segura de pago de BAC"
-                srcDoc={redirectData}
                 sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 referrerPolicy="no-referrer"
               />
+              {hostedForm && (
+                <form
+                  key={`${hostedForm.frame}-form`}
+                  ref={formRef}
+                  className="bac-hosted-form"
+                  action={hostedForm.action}
+                  method={hostedForm.method}
+                  {...(hostedForm.enctype ? { encType: hostedForm.enctype } : {})}
+                  target={hostedForm.frame}
+                  rel="noreferrer"
+                  hidden
+                >
+                  {hostedForm.fields.map(([name, value], index) => (
+                    <input key={`${index}-${name}`} type="hidden" name={name} value={value} readOnly />
+                  ))}
+                </form>
+              )}
               {deadlineNote && <p className="bac-note">{deadlineNote}</p>}
               <div className="bac-actions">{switchButton}</div>
             </>}
