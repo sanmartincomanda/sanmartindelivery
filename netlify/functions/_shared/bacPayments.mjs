@@ -44,6 +44,7 @@ import {
   roundBacMoney,
 } from '../../../src/services/bacPaymentCore.js';
 import { releaseFirstOrderRewardOfCancelledOrder } from '../first-order-reward.mjs';
+import { currentDeploy, isLabDeploy, labOrigin } from './labGuard.mjs';
 
 export { BAC_ONLINE_PAYMENT, isBacOnlinePayment };
 
@@ -157,9 +158,17 @@ export const bacHostedPageOrigins = (env = process.env) => [...new Set([
   ...String(env.BAC_FRAME_ANCESTORS || '').split(',').map((value) => value.trim()).filter((value) => /^https:\/\/[a-z0-9.-]+$/i.test(value)),
 ].filter(Boolean))];
 
-export const getBacConfig = (env = process.env) => {
+// Where the bank's page sends the customer back: the real store, or in a lab
+// (branch deploy) the lab's own address, never the real store.
+export const bacReturnOrigin = (env = process.env, deploy = currentDeploy()) =>
+  String(env.BAC_RETURN_ORIGIN || labOrigin(deploy) || (isLabDeploy(deploy) ? '' : DEFAULT_RETURN_ORIGIN)).trim().replace(/\/$/, '');
+
+export const getBacConfig = (env = process.env, deploy = currentDeploy()) => {
   const environment = String(env.BAC_PTZ_ENV || 'staging').trim().toLowerCase();
   if (!POWERTRANZ_BASE[environment]) fail('BAC_PTZ_ENV debe ser staging o production.', 503, 'BAC_NOT_CONFIGURED');
+  const lab = isLabDeploy(deploy);
+  if (lab && environment !== 'staging') fail('En el laboratorio BAC solo usa staging de Powertranz.', 503, 'BAC_NOT_CONFIGURED');
+  const labResponseUrl = labOrigin(deploy) ? `${labOrigin(deploy)}/.netlify/functions/bac-payment-response` : '';
 
   let baseUrl = POWERTRANZ_BASE[environment];
   const override = String(env.BAC_PTZ_BASE_URL || '').trim();
@@ -180,8 +189,8 @@ export const getBacConfig = (env = process.env) => {
     pageSet: String(env.BAC_HPP_PAGESET || '').trim(),
     pageName: String(env.BAC_HPP_PAGENAME || '').trim(),
     currency: String(env.BAC_CURRENCY || '558').trim(),
-    responseUrl: String(env.BAC_RESPONSE_URL || DEFAULT_RESPONSE_URL).trim(),
-    returnOrigin: String(env.BAC_RETURN_ORIGIN || DEFAULT_RETURN_ORIGIN).trim().replace(/\/$/, ''),
+    responseUrl: String(env.BAC_RESPONSE_URL || labResponseUrl || (lab ? '' : DEFAULT_RESPONSE_URL)).trim(),
+    returnOrigin: bacReturnOrigin(env, deploy),
     timeoutMs: Math.min(9000, Math.max(500, Number(env.BAC_TIMEOUT_MS || 8000))),
   };
 
@@ -195,6 +204,10 @@ export const getBacConfig = (env = process.env) => {
   if (!config.pageSet.startsWith('PTZ/')) fail('BAC_HPP_PAGESET debe empezar con PTZ/.', 503, 'BAC_NOT_CONFIGURED');
   if (!/^\d{3}$/.test(config.currency)) fail('BAC_CURRENCY debe ser un codigo numerico ISO 4217.', 503, 'BAC_NOT_CONFIGURED');
   if (!/^https:\/\//.test(config.responseUrl)) fail('BAC_RESPONSE_URL debe usar https.', 503, 'BAC_NOT_CONFIGURED');
+  const originOf = (value) => { try { return new URL(value).origin; } catch { return ''; } };
+  if (lab && [config.responseUrl, config.returnOrigin].some((value) => !originOf(value) || originOf(value) === DEFAULT_RETURN_ORIGIN)) {
+    fail('En el laboratorio BAC responde al laboratorio, no a la tienda real.', 503, 'BAC_NOT_CONFIGURED');
+  }
   return config;
 };
 

@@ -1,9 +1,10 @@
 import { auth } from '../firebase.js';
+import { resolveFunctionOrigin } from './labEnvironment.js';
 
 // Miembro Gold invoice points: calls to netlify/functions/gold-invoice.mjs.
 // The QR token always goes in the body, never in a URL.
 
-const GOLD_API_ORIGIN = String(import.meta.env.VITE_GOLD_API_ORIGIN || 'https://tienda.sanmartinsr.com').replace(/\/$/, '');
+const GOLD_API_ORIGIN = resolveFunctionOrigin(import.meta.env.VITE_GOLD_API_ORIGIN, 'https://tienda.sanmartinsr.com');
 const GOLD_API_URL = `${GOLD_API_ORIGIN}/.netlify/functions/gold-invoice`;
 const REQUEST_TIMEOUT_MS = 20000;
 const STATUS_CACHE_MS = 5 * 60 * 1000;

@@ -1,5 +1,6 @@
 import { get, onValue, ref, runTransaction, set, update } from 'firebase/database';
 import { auth, database } from '../firebase';
+import { resolveFunctionOrigin } from './labEnvironment.js';
 import { isDataUrlImage, uploadPromotionImage } from './storeMedia';
 import {
   FIRST_ORDER_REWARD_CAMPAIGN_ID,
@@ -17,9 +18,9 @@ import {
 export const STORE_INCENTIVE_CONFIG_PATH = `${STORE_INCENTIVES_ROOT}/config`;
 export const STORE_INCENTIVE_RESERVATIONS_PATH = `${STORE_INCENTIVES_ROOT}/reservations`;
 
-const INCENTIVE_FUNCTION_ORIGIN = String(
-  import.meta.env.VITE_INCENTIVES_API_ORIGIN || 'https://tienda.sanmartinsr.com'
-).replace(/\/$/, '');
+const INCENTIVE_FUNCTION_ORIGIN = resolveFunctionOrigin(
+  import.meta.env.VITE_INCENTIVES_API_ORIGIN, 'https://tienda.sanmartinsr.com'
+);
 
 const sortByDisplayOrder = (left, right) =>
   Number(left.displayOrder || 0) - Number(right.displayOrder || 0) ||

@@ -1,8 +1,9 @@
 import { auth } from '../firebase';
+import { resolveFunctionOrigin } from './labEnvironment.js';
 
-const POKET_FUNCTION_ORIGIN = String(
-  import.meta.env.VITE_POKET_API_ORIGIN || 'https://tienda.sanmartinsr.com'
-).replace(/\/$/, '');
+const POKET_FUNCTION_ORIGIN = resolveFunctionOrigin(
+  import.meta.env.VITE_POKET_API_ORIGIN, 'https://tienda.sanmartinsr.com'
+);
 
 const normalizeText = (value) =>
   String(value || '')

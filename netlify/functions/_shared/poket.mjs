@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
+import { assertLabFirebase, currentDeploy, isLabDeploy, labError } from './labGuard.mjs';
 
 export const POKET_API_BASE = 'https://poket-api.lafise.com';
 
@@ -25,16 +26,22 @@ const parseServiceAccount = () => {
   return serviceAccount;
 };
 
-export const getFirebaseAdmin = () => {
+export const getFirebaseAdmin = (deploy = currentDeploy()) => {
   const databaseURL = String(process.env.FIREBASE_DATABASE_URL || '').trim();
   if (!databaseURL) {
     throw new Error('FIREBASE_DATABASE_URL no esta configurado');
   }
 
-  const app = getApps()[0] || initializeApp({
-    credential: cert(parseServiceAccount()),
-    databaseURL,
-  });
+  let app = getApps()[0];
+  if (!app) {
+    const serviceAccount = parseServiceAccount();
+    // A branch deploy or preview refuses the real database (labGuard.mjs).
+    assertLabFirebase({ databaseURL, projectId: serviceAccount.project_id }, deploy);
+    app = initializeApp({
+      credential: cert(serviceAccount),
+      databaseURL,
+    });
+  }
 
   return {
     auth: getAuth(app),
@@ -42,7 +49,8 @@ export const getFirebaseAdmin = () => {
   };
 };
 
-export const getPoketConfig = () => {
+export const getPoketConfig = (deploy = currentDeploy()) => {
+  if (isLabDeploy(deploy)) throw labError('Poket no se usa en el laboratorio.');
   const config = {
     accessToken: String(process.env.POKET_ACCESS_TOKEN || '').trim(),
     merchantId: String(process.env.POKET_MERCHANT_ID || '').trim(),

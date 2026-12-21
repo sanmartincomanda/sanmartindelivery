@@ -1,10 +1,11 @@
 import { auth } from '../firebase.js';
+import { resolveFunctionOrigin } from './labEnvironment.js';
 
 // Internal staff checks that must not live in the browser bundle:
 // supervisor PINs and the Storage upload claim. See netlify/functions/staff-security.mjs.
-const STAFF_API_ORIGIN = String(
-  import.meta.env?.VITE_STAFF_API_ORIGIN || 'https://admintv.sanmartinsr.com'
-).replace(/\/$/, '');
+const STAFF_API_ORIGIN = resolveFunctionOrigin(
+  import.meta.env?.VITE_STAFF_API_ORIGIN, 'https://admintv.sanmartinsr.com'
+);
 
 const REQUEST_TIMEOUT_MS = 15000;
 

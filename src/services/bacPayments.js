@@ -2,10 +2,11 @@
 // The server decides everything; this only asks and listens.
 import { onValue, ref } from 'firebase/database';
 import { auth, database } from '../firebase';
+import { resolveFunctionOrigin } from './labEnvironment.js';
 
-const BAC_FUNCTION_ORIGIN = String(
-  import.meta.env.VITE_BAC_API_ORIGIN || import.meta.env.VITE_POKET_API_ORIGIN || 'https://tienda.sanmartinsr.com'
-).replace(/\/$/, '');
+const BAC_FUNCTION_ORIGIN = resolveFunctionOrigin(
+  import.meta.env.VITE_BAC_API_ORIGIN || import.meta.env.VITE_POKET_API_ORIGIN, 'https://tienda.sanmartinsr.com'
+);
 const BAC_API_URL = `${BAC_FUNCTION_ORIGIN}/.netlify/functions/bac-payment`;
 
 // Where the bank's result page comes from: only its messages are listened to.
@@ -13,9 +14,9 @@ export const BAC_RESPONSE_ORIGIN = new URL(BAC_FUNCTION_ORIGIN).origin;
 
 // Comanda calls the same function on the staff domain, like its other
 // functions (staffSecurity.js).
-const BAC_STAFF_API_URL = `${String(
-  import.meta.env.VITE_STAFF_API_ORIGIN || 'https://admintv.sanmartinsr.com'
-).replace(/\/$/, '')}/.netlify/functions/bac-payment`;
+const BAC_STAFF_API_URL = `${resolveFunctionOrigin(
+  import.meta.env.VITE_STAFF_API_ORIGIN, 'https://admintv.sanmartinsr.com'
+)}/.netlify/functions/bac-payment`;
 
 const request = async (action, payload = {}, url = BAC_API_URL) => {
   const user = auth.currentUser;

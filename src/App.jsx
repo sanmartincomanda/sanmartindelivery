@@ -36,6 +36,7 @@ import {
   resolveInternalRoute,
 } from './apps/internalRoutes.js';
 import './styles/adminMerchant2026.css';
+import { IS_LAB } from './services/labEnvironment.js';
 
 // Each destination loads on demand: Cocina, Driver and the store do not
 // download the administration modules. Comanda and Delivery Manager load
@@ -182,7 +183,7 @@ const getRouteFromLocation = () => {
     return 'tienda';
   }
 
-  if (!isLocalHostname(hostname)) {
+  if (!isLocalHostname(hostname) && !IS_LAB) {
     return 'tienda';
   }
 

@@ -1,0 +1,86 @@
+{
+  "storeCatalog": {
+    "LAB_LOMO": {
+      "code": "LAB_LOMO",
+      "name": "LOMO DE RES (PRUEBA)",
+      "price": 300,
+      "unit": "lb",
+      "category": "res",
+      "active": true,
+      "minQuantity": 1,
+      "quantityStep": 1,
+      "image": "/tienda/page/product-gold.jpg"
+    },
+    "LAB_POLLO": {
+      "code": "LAB_POLLO",
+      "name": "PECHUGA DE POLLO (PRUEBA)",
+      "price": 120,
+      "unit": "lb",
+      "category": "pollo",
+      "active": true,
+      "minQuantity": 1,
+      "quantityStep": 1,
+      "image": "/tienda/page/product-birria.jpg"
+    },
+    "LAB_SALSA": {
+      "code": "LAB_SALSA",
+      "name": "SALSA CRIOLLA (PRUEBA)",
+      "price": 80,
+      "unit": "unidad",
+      "category": "abarroteria",
+      "active": true,
+      "minQuantity": 1,
+      "quantityStep": 1,
+      "image": "/tienda/page/product-birria.jpg"
+    }
+  },
+  "storeDeliverySettings": {
+    "operationHours": {
+      "monday": {
+        "enabled": true,
+        "open": "00:00",
+        "close": "23:59"
+      },
+      "tuesday": {
+        "enabled": true,
+        "open": "00:00",
+        "close": "23:59"
+      },
+      "wednesday": {
+        "enabled": true,
+        "open": "00:00",
+        "close": "23:59"
+      },
+      "thursday": {
+        "enabled": true,
+        "open": "00:00",
+        "close": "23:59"
+      },
+      "friday": {
+        "enabled": true,
+        "open": "00:00",
+        "close": "23:59"
+      },
+      "saturday": {
+        "enabled": true,
+        "open": "00:00",
+        "close": "23:59"
+      },
+      "sunday": {
+        "enabled": true,
+        "open": "00:00",
+        "close": "23:59"
+      }
+    }
+  },
+  "storePaymentSettings": {
+    "bac": {
+      "enabled": false,
+      "marginPercent": 10,
+      "maxScheduleDays": 3
+    }
+  },
+  "storeRewardSettings": {
+    "enabled": false
+  }
+}

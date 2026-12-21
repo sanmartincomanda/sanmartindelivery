@@ -1,9 +1,10 @@
 import { auth } from '../firebase.js';
+import { resolveFunctionOrigin } from './labEnvironment.js';
 
 // The apps call the published site, like the first-order gift does.
-const STORE_FUNCTION_ORIGIN = String(
-  (import.meta.env || {}).VITE_INCENTIVES_API_ORIGIN || 'https://tienda.sanmartinsr.com'
-).replace(/\/$/, '');
+const STORE_FUNCTION_ORIGIN = resolveFunctionOrigin(
+  (import.meta.env || {}).VITE_INCENTIVES_API_ORIGIN, 'https://tienda.sanmartinsr.com'
+);
 
 // Asks the server to return the points of a redemption whose order was not
 // saved. Resolves to 'released', 'order_exists' or 'kept' (the points stay

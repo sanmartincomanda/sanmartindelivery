@@ -1,5 +1,7 @@
 [build]
-  command = "npm run build"
+  # writeDeployContext tells the functions which deploy they belong to, so a
+  # branch deploy (the BAC lab) never touches real data (labGuard.mjs).
+  command = "node scripts/writeDeployContext.mjs && npm run build"
   publish = "dist"
 
 [functions]

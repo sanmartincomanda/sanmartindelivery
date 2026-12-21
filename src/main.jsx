@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import "./index.css";
 import StoreLaunch from './components/storefront/StoreLaunch';
 import { canonicalCajaPath, isCajaLocation } from "./apps/caja/cajaRoute.js";
+import { IS_LAB } from "./services/labEnvironment.js";
 
 const CHUNK_RECOVERY_FLAG = "sanmartin_chunk_recovery_once";
 const INTERNAL_APP_HOSTS = new Set([
@@ -44,7 +45,8 @@ const shouldLoadPublicStore = () => {
     return false;
   }
 
-  if (isLocalHostname(hostname)) {
+  // The lab opens like a local copy: store paths or #tienda, otherwise Comanda.
+  if (isLocalHostname(hostname) || IS_LAB) {
     return hash.startsWith("tienda") || ["/granada", "/nindiri", "/masaya", "/gold/factura"].includes(pathname);
   }
 
@@ -92,6 +94,17 @@ if (typeof window !== "undefined") {
       reloadForChunkRecovery();
     }
   });
+}
+
+// Nobody should mistake the lab for the real store.
+if (IS_LAB && typeof document !== "undefined") {
+  const banner = document.createElement("div");
+  banner.className = "lab-banner";
+  banner.setAttribute("role", "note");
+  banner.textContent = "Laboratorio: datos de prueba, no es la tienda real";
+  banner.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:2147483647;padding:4px 8px;"
+    + "background:#5b2a86;color:#fff;font:600 12px/1.4 system-ui,sans-serif;text-align:center;pointer-events:none";
+  document.body.appendChild(banner);
 }
 
 const root = ReactDOM.createRoot(document.getElementById('root'));

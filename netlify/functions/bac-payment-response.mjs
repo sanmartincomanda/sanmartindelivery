@@ -8,7 +8,7 @@
 // in the store's iframe: store > Powertranz > this page. So Powertranz's origin
 // must be allowed to frame it, and the store is window.top, not window.parent.
 import { getFirebaseAdmin } from './_shared/poket.mjs';
-import { bacHostedPageOrigins, completeBacPayment, getBacConfig } from './_shared/bacPayments.mjs';
+import { bacHostedPageOrigins, bacReturnOrigin, completeBacPayment, getBacConfig } from './_shared/bacPayments.mjs';
 
 const STORE_FRAME_ANCESTORS = ["'self'", 'https://tienda.sanmartinsr.com', 'capacitor://localhost', 'https://localhost'];
 
@@ -122,7 +122,7 @@ const pageHeaders = () => ({
 });
 
 export const handler = async (event) => {
-  const returnOrigin = String(process.env.BAC_RETURN_ORIGIN || 'https://tienda.sanmartinsr.com').replace(/\/$/, '');
+  const returnOrigin = bacReturnOrigin() || 'about:blank';
   if (event.httpMethod !== 'POST') {
     return { statusCode: 200, headers: pageHeaders(), body: renderPage({ outcome: 'unknown' }, returnOrigin) };
   }

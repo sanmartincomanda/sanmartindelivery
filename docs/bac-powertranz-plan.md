@@ -8,6 +8,7 @@ Estado: pasos 4, 5 y 6 hechos en la rama `feature/bac-powertranz`, sin publicar.
 También está lista la protección CSP en modo de solo aviso, que sale en el paso 9,
 y el recuadro de la tarjeta ya abre la página del banco sin script en línea.
 La corrección de reglas de Poket del paso 8 está lista en la rama, sin publicar.
+Mi parte del laboratorio (paso 3) también está lista en la rama, sin publicar.
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -191,7 +192,68 @@ SICAR, no mueve inventario, no da puntos y no avisa a clientes.
   - en Netlify, activar una publicación aparte para la rama del laboratorio, con
     sus propias variables, separadas de las de producción.
 - **Yo:** hacer que la tienda pueda usar ese Firebase de pruebas sin cambiar nada
-  para la tienda real, que sigue usando el suyo.
+  para la tienda real, que sigue usando el suyo. **Hecho en la rama, sin
+  publicar.**
+
+**Cómo funciona el laboratorio**
+- Es la misma web, publicada por Netlify desde una rama aparte (`bac-lab`). Queda
+  en una dirección propia, `https://bac-lab--<sitio>.netlify.app`.
+- La web usa el Firebase de pruebas cuando recibe su configuración en
+  `VITE_LAB_FIREBASE_CONFIG`. Sin esa variable todo sigue como hoy. Si la
+  configuración está incompleta o apunta al Firebase real, la página no abre.
+- Llama a las funciones de su propia dirección, nunca a las de la tienda real.
+- `/granada`, `/masaya` y `/nindiri` abren la tienda. La raíz abre Comanda, como en
+  una computadora local.
+- Abajo se ve siempre una franja: "Laboratorio: datos de prueba, no es la tienda
+  real".
+- **Candado del servidor.** Toda publicación de Netlify que no sea la real (una
+  rama o una vista previa) cuenta como laboratorio, aunque herede las variables de
+  la tienda real. Ahí las funciones:
+  - se niegan a usar el Firebase real;
+  - solo usan staging de Powertranz;
+  - no llaman a Poket;
+  - hacen que el banco responda al laboratorio, no a la tienda.
+- Las tareas programadas (el cobro cada 15 minutos y el vencimiento Gold) solo
+  corren en la publicación real. En el laboratorio, el cobro se hace desde Comanda.
+- **Para la tienda real no cambia nada de lo que ve el cliente.** Netlify corre un
+  paso más al construir, que en la publicación real solo anota "production". Si se
+  usan vistas previas de Netlify, sus funciones ya no pueden escribir en la base
+  real.
+- Pruebas:
+  - `npm run test:lab` tiene 11 pruebas y detectó las 11 fallas que le metí a
+    propósito;
+  - en el navegador abrí la versión real y la del laboratorio con todo el tráfico
+    de salida bloqueado. La real queda igual y el laboratorio solo habla con su
+    Firebase. Las 4 fallas que le metí a propósito se detectaron.
+
+**Lo que hacés vos, en este orden**
+1. **Firebase:** crear un proyecto nuevo solo para pruebas (por ejemplo
+   `sanmartin-lab`). Ahí:
+   - crear la Realtime Database;
+   - en Authentication, activar "Correo y contraseña";
+   - en Configuración del proyecto › Tus apps, agregar una app web y mandarme el
+     objeto de configuración. No es secreto;
+   - en Cuentas de servicio, generar una clave privada. Ese archivo **sí es
+     secreto**: va solo en Netlify, nunca en el chat;
+   - en Realtime Database › Reglas, pegar las reglas de la rama (te las paso);
+   - en Realtime Database › Importar JSON, cargar
+     `docs/lab/semilla-laboratorio.json` (un catálogo de prueba y los horarios);
+   - en Authentication, crear el usuario `admin@admin.auth.sanmartinsr.local` con
+     una contraseña de prueba. Después, en la base, agregar
+     `userRoles/<UID de ese usuario>` con `{"role": "admin", "username": "admin"}`.
+2. **Netlify:** cuando autorices subir la rama `bac-lab` (no es main y no cambia la
+   tienda real):
+   - en Branches and deploy contexts, activar la publicación de la rama `bac-lab`;
+   - en las variables, poner un valor solo para esa rama (o para "Branch
+     deploys"):
+     - `VITE_LAB_FIREBASE_CONFIG`: la configuración web del paso anterior;
+     - `FIREBASE_DATABASE_URL`: la de la base de pruebas;
+     - `FIREBASE_SERVICE_ACCOUNT_JSON`: la clave privada del proyecto de pruebas;
+     - `BAC_PTZ_ENV` = `staging`;
+     - `BAC_PTZ_ID` y `BAC_PTZ_PASSWORD`: las de staging de Powertranz;
+     - `BAC_HPP_PAGESET` y `BAC_HPP_PAGENAME`: los de la página que creaste en el
+       portal.
+   - No hace falta poner direcciones de respuesta: el laboratorio usa la suya.
 
 **Listo cuando:** el laboratorio abra con datos de prueba y la tienda real siga
 igual.

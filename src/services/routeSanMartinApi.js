@@ -1,6 +1,7 @@
 import { auth } from '../firebase.js';
+import { resolveFunctionOrigin } from './labEnvironment.js';
 
-const origin = String(import.meta.env.VITE_ROUTE_API_ORIGIN || 'https://tienda.sanmartinsr.com').replace(/\/$/, '');
+const origin = resolveFunctionOrigin(import.meta.env.VITE_ROUTE_API_ORIGIN, 'https://tienda.sanmartinsr.com');
 export const requestRouteAction = async (action, payload = {}) => {
   if (!auth.currentUser) throw new Error('Inicia sesion para continuar.');
   const token = await auth.currentUser.getIdToken();
