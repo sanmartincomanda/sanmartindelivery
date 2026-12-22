@@ -10,7 +10,11 @@ y el recuadro de la tarjeta muestra la respuesta de Powertranz tal cual, en una
 página puente aislada (ver "Cómo se abre la página del banco").
 La corrección de reglas de Poket del paso 8 está lista en la rama, sin publicar.
 Pasos 2 y 3 hechos: la página alojada existe (`PTZ/SanMartin` / `sanmartin1`) y el
-laboratorio está armado en `bac-lab`. Sigue el paso 7.
+laboratorio está armado en `bac-lab`. El paso 7 está frenado: en staging, 3D
+Secure 2 falla con el error 540 del lado de Powertranz (ver paso 7). El correo a
+Powertranz salió el 22 de diciembre y esperamos respuesta.
+La Billetera (tarjetas guardadas) está diseñada, sin código: ver "Después:
+Billetera".
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -125,9 +129,9 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
   - confirmar con la respuesta real que el recuadro abre la página (ver paso 7).
 - **CSP:** lista en modo de solo aviso; sale en el paso 9 y se activa antes del
   paso 12 (ver paso 9).
-- **Tarjetas guardadas:** no las hacemos. Si un día se quieren, se usa la
-  tokenización de Powertranz: el banco guarda la tarjeta y nosotros solo una
-  referencia que no sirve fuera de nuestra cuenta.
+- **Tarjetas guardadas:** van después, en la Billetera, con la tokenización de
+  Powertranz: Powertranz guarda la tarjeta y nosotros solo una referencia que no
+  sirve fuera de nuestra cuenta (ver "Después: Billetera").
 
 ## Decisiones tomadas
 
@@ -148,9 +152,13 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
 - Es una sola cuenta de Powertranz para todo el comercio.
 - Moneda: solo córdobas (código 558, el que ya usa el servidor).
 - Margen: BAC confirma autorizar con un 10% sobre el monto y avisarle al cliente.
-  Nuestra reserva lleva el 10% solo sobre lo que se pesa, así que nunca pasa del
-  10% del total. La tienda ya le muestra al cliente cuánto se reserva y que solo
-  se cobra el total final.
+  El 10% va completo desde la autorización (si el monto es 100, se autoriza 110),
+  que es como lo hace el servidor. Nuestra reserva lleva el 10% solo sobre lo que
+  se pesa, así que nunca pasa del 10% del total. La tienda ya le muestra al
+  cliente cuánto se reserva y que solo se cobra el total final.
+  - **Falta decidir:** Delivery Manager deja configurar el margen de 0 a 30%. Si
+    alguien lo sube de 10%, autorizaríamos más de lo que confirmó BAC.
+    Recomendación: máximo 10%.
 - 3D Secure: Powertranz deja completar el pago con Y, A o U. Con U el comercio
   pierde la protección contra ciertos contracargos. Seguimos bloqueando U.
 - Visa y Mastercard con 3DS versión 2. American Express con SafeKey.
@@ -548,6 +556,59 @@ y yo corro las pruebas.
     staging.
   - Estas reglas salen de integraciones públicas de Powertranz, no de su
     documentación oficial. Falta confirmarlas con staging.
+  - **22 de diciembre, con los datos corregidos:** sigue el "3D3 – 3DS2 error".
+    El detalle nuevo que guarda el servidor dice error **540 "3DS2 authenticate
+    error"**, con `FingerprintIndicator` "U" y sin resultado de 3D Secure:
+    - pasa con Visa y Mastercard, con y sin desafío (V2-01-YA, V2-03-YA,
+      M2-01-YA, M2-03-YA), en Chrome de computadora y en iPhone;
+    - nunca aparece el desafío del banco. Con M2-03-YA se llega a ver el logo de
+      Mastercard cargando, y después el error;
+    - con la Visa sin 3D Secure (VI-01-0A) Powertranz responde bien "3D1", y la
+      tienda dice "Esta tarjeta no tiene la verificación de seguridad que
+      pedimos", como corresponde;
+    - "U" no es la causa: también aparece en pagos aprobados de los ejemplos;
+    - la consola de Chrome no muestra errores del aislamiento de la página
+      puente (cookies, almacenamiento, sandbox). Solo muestra que las reglas de
+      seguridad de la propia página de Powertranz bloquean un audio suyo;
+    - en el portal del comercio no aparecen estos intentos.
+
+    Todo indica que 3D Secure 2 no está bien configurado para la cuenta de
+    staging 77702281, o para córdobas. Eso lo ven y lo arreglan ellos. El correo
+    salió el 22 de diciembre, con los `TransactionIdentifier` de cada intento.
+    De nuestro lado no queda nada por cambiar hasta que respondan.
+- **Tarjetas de prueba:** cualquier vencimiento futuro y cualquier código de 3
+  dígitos (4 en Amex). La clave del desafío es `3ds2`. Esta lista coincide con la
+  del plugin de BAC para WooCommerce.
+
+  | Caso | Tarjeta | Escenario | Lo que debe pasar en la tienda |
+  |---|---|---|---|
+  | V2-01-YA | 4012000000020071 | Sin desafío, estatus Y | Reserva aprobada |
+  | V2-02-AA | 4012000000020089 | Sin desafío, estatus A | Reserva aprobada |
+  | M2-01-YA | 5100270000000023 | Sin desafío, estatus Y | Reserva aprobada |
+  | V2-03-YA | 4012000000020006 | Con desafío, estatus Y | Desafío y reserva aprobada |
+  | M2-03-YA | 5100270000000031 | Con desafío, estatus Y | Desafío y reserva aprobada |
+  | V2-04-YA | 4012010000020070 | Sin desafío, huella digital, estatus Y | Reserva aprobada |
+  | V2-05-AA | 4012010000020088 | Sin desafío, huella digital, estatus A | Reserva aprobada |
+  | M2-04-YA | 5100271000000120 | Sin desafío, huella digital, estatus Y | Reserva aprobada |
+  | V2-06-YA | 4012010000020005 | Con desafío, huella digital, estatus Y | Desafío y reserva aprobada |
+  | VI-01-0A | 4333333333332222 | Visa sin 3D Secure | "Esta tarjeta no tiene la verificación de seguridad que pedimos" |
+  | MC-01-0A | 5333333333332222 | Mastercard sin 3D Secure | El mismo mensaje |
+  | A2-01-YA | 341111000000009 | Sin desafío, estatus Y | Reserva aprobada |
+  | A2-02-AA | 341111000000011 | Sin desafío, estatus A | Reserva aprobada |
+  | A2-03-YA | 341112000000001 | Con desafío, huella digital, estatus Y | Desafío y reserva aprobada |
+  | A2-04-YA | 341111000000037 | Con desafío, estatus Y | Desafío y reserva aprobada |
+  | A2-05-YA | 341112000008012 | Sin desafío, huella digital, estatus Y | Reserva aprobada |
+  | AX-01-0A | 343333333333335 | Amex sin 3D Secure | "Esta tarjeta no tiene la verificación…" |
+  | DS-01-0A | 6011111111111111 | Discover, sin 3D Secure | No las aceptamos: BAC habló de Visa, Mastercard y Amex |
+  | JC-01-0A | 3528111111111108 | JCB, sin 3D Secure | Igual que Discover |
+
+  Amex solo si BAC confirma que su adquirente acepta SafeKey.
+  Los rechazos no están en esa lista. El plugin de BAC trae estos, sin confirmar
+  con Powertranz: 4012000000020121 (Visa, estatus N), 5100270000000098
+  (Mastercard, N), 5100270000000056 (desafío y después N), 5100270000000072
+  (estatus R), 5555666666662222 (estatus U), 4666666666662222 (3D Secure bien,
+  pero el banco rechaza: ISO 05) y 4111111111119999 (error del procesador, ISO
+  98).
 - **CSP:** se revisa si el desafío de 3D Secure lleva el recuadro a otro
   dominio: se vería como un aviso de `frame-src`, y ese dominio se agregaría.
 - **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en
@@ -669,6 +730,83 @@ publicación y verificación.
 Revisamos juntos los primeros pedidos y los avisos del repaso automático.
 **Aquí la pasarela queda lista.**
 
-### Después
-- Guardar tarjetas (tokenización), con consentimiento del cliente.
+### Después: Billetera (tarjetas guardadas)
+**Para qué:** que el cliente no tenga que escribir la tarjeta en cada compra. En
+Mi cuenta ya existe un botón "Billetera" que dice "Próximamente" y no hace nada.
+Hoy no se guarda ningún dato de tarjetas.
+**Cuándo:** después de que el pago normal funcione en staging y Powertranz lo
+apruebe (paso 7). Powertranz no va a aprobar tarjetas guardadas antes.
+
+**Lo que tiene que confirmar Powertranz antes de escribir código** (la pregunta 3
+del correo del 22 de diciembre):
+1. Que activen la tokenización en la cuenta.
+2. Que la tarjeta se pueda guardar **desde su página alojada** y que nos devuelvan
+   la referencia (el token). Si para guardarla tuviéramos que mandarles el número,
+   no se hace: la tarjeta pasaría por nuestro servidor y saldríamos del nivel más
+   simple del estándar de tarjetas (SAQ A).
+3. Si un pago con token pide el código de seguridad. Si lo pide, se escribe en una
+   página de Powertranz, nunca en nuestra app. Si eso no se puede, no hay
+   Billetera.
+4. Qué datos devuelven para mostrar la tarjeta (marca, últimos 4, vencimiento) y
+   si se puede borrar un token.
+5. Si las pruebas de tokens son parte de su certificación.
+
+**Cómo funcionaría**
+- **Guardar:** al pagar con una tarjeta nueva, el cliente marca "Guardar esta
+  tarjeta para mis próximas compras". Escribe la tarjeta en la página de
+  Powertranz, como hoy. La tarjeta se guarda solo si la reserva sale aprobada,
+  con 3D Secure.
+- **Pagar con una guardada:** al confirmar el pedido, el cliente elige una
+  tarjeta de su Billetera o "Usar otra tarjeta". El servidor le pide a Powertranz
+  la autorización con el token, con el mismo margen y el cobro al pesar de
+  siempre. 3D Secure se pide en cada pago, también con tarjeta guardada.
+- **Billetera, en Mi cuenta:**
+  - lista de tarjetas: marca, últimos 4 y vencimiento ("Visa •••• 0071, vence
+    12/28"), y cuál es la principal;
+  - elegir la principal y borrar, con confirmación;
+  - las vencidas se marcan y no se pueden usar;
+  - sin tarjetas: "Guarda una tarjeta la próxima vez que pagues con BAC".
+- **Comanda y Delivery Manager:** el pago muestra "Visa •••• 0071, guardada".
+  Nadie del personal ve el token ni puede pagar con la tarjeta de un cliente.
+
+**Qué se guarda y dónde**
+| Dato | Dónde | Quién lo lee |
+|---|---|---|
+| Token de Powertranz | Una ruta que solo usa el servidor, cifrado con una clave que vive en Netlify | Solo el servidor. Ni la tienda, ni el cliente, ni el personal |
+| Marca, últimos 4, vencimiento, principal | La Billetera del cliente | El cliente dueño. Solo el servidor escribe |
+| Número completo y código de seguridad | En ningún lado | Nadie |
+
+El token cifrado protege por partida doble: aunque alguien leyera la base, no le
+sirve sin la clave de Netlify ni las credenciales de Powertranz.
+
+**Protecciones**
+- Solo con consentimiento: no se guarda nada si el cliente no marcó la casilla.
+- 3D Secure en cada pago: si alguien entra a la cuenta de un cliente, igual el
+  banco le pide verificación.
+- Hasta 5 tarjetas por cliente.
+- Siguen los límites de intentos de hoy (por pedido y por cliente al día).
+- Si el cliente borra una tarjeta, se borra en las dos rutas, y en Powertranz si
+  lo permiten. Si se borra la cuenta, se borran sus tarjetas.
+- Nace apagada, con su propio interruptor en Delivery Manager › Pagos con
+  tarjeta, y primero solo para las cuentas de prueba.
+
+**Pruebas**
+- Reglas: un cliente no puede leer los tokens ni la Billetera de otro; nadie
+  escribe en la Billetera salvo el servidor.
+- El token no aparece en la tienda, en los registros de las funciones ni en las
+  respuestas al navegador.
+- Powertranz simulado con tokens: guardar, pagar, tarjeta vencida, token
+  borrado, rechazo.
+- Mutaciones: si se guarda sin consentimiento, si el token llega al navegador o
+  si se paga sin 3D Secure, las pruebas fallan.
+- En staging, con las tarjetas de prueba: guardar y pagar con desafío y sin
+  desafío.
+
+**Pasos:** respuesta de Powertranz → servidor, reglas y simulador → Billetera en la
+tienda y las apps → pruebas en staging → publicar apagada → encender para las
+cuentas de prueba → encender para todos.
+**Listo cuando:** un cliente de prueba guarda una tarjeta, paga con ella sin
+escribirla otra vez (con 3D Secure), la borra, y Powertranz lo aprueba.
+
+### Después: otros
 - Revisar con BAC la opción de cuotas, si les interesa.
