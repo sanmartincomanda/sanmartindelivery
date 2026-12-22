@@ -16,8 +16,29 @@ import crypto from 'node:crypto';
 // tests that need a page with a button (scripts/testBacTienda.mjs).
 // `gatewayPage({ token, transaction, fields })` serves Powertranz's own page at
 // /hpp/{token}, on this server's origin, without merchant headers, like the
-// real hosted page that RedirectData opens; `fields` is what was posted to it. `paymentExtras` adds fields to an
+// real hosted page that RedirectData opens; `fields` is what was posted to it, and
+// `transaction.threeDsProblems` what 3D Secure would refuse. `paymentExtras` adds fields to an
 // approved spi/payment answer (card details a bank could send back).
+// What 3D Secure refuses in the billing data, as public Powertranz integrations
+// document it (not confirmed with Powertranz): staging answered 3D3 "3DS2 error"
+// for our first requests. An empty list means 3D Secure can run.
+export const threeDsProblems = (body = {}) => {
+  const address = body?.BillingAddress || {};
+  const problems = [];
+  for (const field of ['FirstName', 'LastName']) {
+    if (address[field] !== undefined && !/^[A-Za-z0-9' -]{0,30}$/.test(String(address[field]))) problems.push(field);
+  }
+  if (address.PhoneNumber !== undefined && !/^\d{10,15}$/.test(String(address.PhoneNumber))) problems.push('PhoneNumber');
+  if (address.EmailAddress !== undefined && !/^[^\s@]{1,64}@[^\s@]+\.[^\s@]+$/.test(String(address.EmailAddress))) problems.push('EmailAddress');
+  if (String(address.EmailAddress || '').length > 50) problems.push('EmailAddress');
+  if (!address.PhoneNumber && !address.EmailAddress) problems.push('PhoneNumber or EmailAddress');
+  const group = ['Line1', 'City', 'CountryCode'];
+  if (group.some((field) => address[field] !== undefined) && !group.every((field) => String(address[field] || '').trim())) {
+    problems.push('Line1, City and CountryCode');
+  }
+  return problems;
+};
+
 export const startFakePowertranz = async ({
   powerTranzId, powerTranzPassword, hangMs = 1500, hostedPage = null, gatewayPage = null, paymentExtras = {},
 } = {}) => {
@@ -82,7 +103,7 @@ export const startFakePowertranz = async ({
         transactions.set(body.TransactionIdentifier, {
           id: body.TransactionIdentifier, orderId: body.OrderIdentifier, amount: Number(body.TotalAmount),
           currency: body.CurrencyCode, state: 'pending', captured: 0, refunded: 0, token, paymentCalls: 0,
-          responseUrl: body.ExtendedData.MerchantResponseUrl,
+          responseUrl: body.ExtendedData.MerchantResponseUrl, threeDsProblems: threeDsProblems(body),
         });
         tokens.set(token, body.TransactionIdentifier);
         return reply(res, 200, {

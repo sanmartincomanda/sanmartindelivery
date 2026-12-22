@@ -9,7 +9,7 @@ También está lista la protección CSP en modo de solo aviso, que sale en el pa
 y el recuadro de la tarjeta muestra la respuesta de Powertranz tal cual, en una
 página puente aislada (ver "Cómo se abre la página del banco").
 La corrección de reglas de Poket del paso 8 está lista en la rama, sin publicar.
-Pasos 2 y 3 hechos: la página alojada existe (`SanMartin` / `sanmartin1`) y el
+Pasos 2 y 3 hechos: la página alojada existe (`PTZ/SanMartin` / `sanmartin1`) y el
 laboratorio está armado en `bac-lab`. Sigue el paso 7.
 Todo lo que se construya nace apagado.
 
@@ -55,6 +55,7 @@ Powertranz nos toca el nivel más simple de ese estándar (SAQ A).
 | Token de la sesión de pago (SpiToken) | Lo usa el navegador mientras paga | Solo su huella (hash) mientras se paga; se borra al terminar. |
 | Datos extra que el banco pueda mandar: token de la tarjeta, número enmascarado, nombre, código 3D Secure | En la respuesta de Powertranz | Nada: el servidor solo lee una lista corta de campos. |
 | Usuario y clave de Powertranz | En las variables de Netlify | Solo los usa el servidor. No están en la tienda ni en la base de datos. |
+| Nombre, correo y teléfono del cliente | Ya están en el pedido y en su cuenta | El servidor se los manda a Powertranz porque 3D Secure los pide. No guardamos nada nuevo. |
 
 **Protecciones**
 - **3D Secure obligatorio:** si el banco no confirma la tarjeta, no se cobra.
@@ -195,13 +196,16 @@ Cada paso dice quién lo hace y cuándo está listo.
    Create Hosted Payment Page › Page Template: Email › Create › Action › Editor ›
    nombre y color › Save. El correo del cliente debe quedar obligatorio.
 3. Mandarme el `PageSet` y el `PageName`. No son secretos. El portal solo acepta
-   letras y números en el `PageSet` (sin `/`); el servidor acepta ese formato y
-   también `PTZ/<nombre>`.
+   letras y números en el `PageSet` (sin `/`), pero a la API se le manda con
+   `PTZ/` delante. Sin el prefijo, Powertranz no encuentra la página y responde
+   "12 – Invalid transaction" sin mostrarla (pasó en staging el 21 y 22 de
+   diciembre).
 
 Las credenciales de pruebas que te llegaron por correo seguro se quedan con vos
 hasta el paso 7. No van en el chat.
 **Listo cuando:** la página exista y yo tenga `PageSet` y `PageName`.
-**Estado: hecho.** PageSet `SanMartin`, PageName `sanmartin1`.
+**Estado: hecho.** En el portal se ve `SanMartin`; en `BAC_HPP_PAGESET` va
+`PTZ/SanMartin`. PageName `sanmartin1`.
 
 ### Paso 3. Laboratorio aparte
 **Quién:** vos configurás, yo preparo el código.
@@ -522,13 +526,28 @@ y yo corro las pruebas.
   - el dominio desde el que Powertranz muestra su página;
   - nuestra página de respuesta dentro de la suya;
   - 3D Secure dentro de las apps Android y iPhone.
-- **El recuadro:** la primera prueba (21 de diciembre) no mostró la página de la
-  tarjeta. Powertranz respondió "12 – Invalid transaction" en 1 o 2 segundos,
-  sin datos de 3D Secure, porque la tienda copiaba su formulario sin correr su
-  script. Ahora la respuesta se muestra tal cual en la página puente aislada (ver
-  "Cómo se abre la página del banco"). El Powertranz simulado ahora se comporta
-  igual: con el código viejo, las pruebas fallan como falló staging. Falta
-  confirmarlo con staging.
+- **El recuadro, lo que fue saliendo en staging:**
+  - **21 de diciembre:** Powertranz respondió "12 – Invalid transaction" en 1 o 2
+    segundos, sin mostrar la página de la tarjeta. Había dos fallas: la tienda
+    copiaba su formulario sin correr su script (ahora la muestra tal cual en la
+    página puente, ver "Cómo se abre la página del banco"), y el `PageSet` iba
+    sin `PTZ/`.
+  - **22 de diciembre, con `PTZ/SanMartin`:** la página de la tarjeta sí se abrió.
+    Al pagar con la Visa de prueba, Powertranz respondió "3D3 – 3DS2 error", sin
+    resultado de 3D Secure, en los dos intentos. Lo que le mandábamos para 3D
+    Secure no tenía el formato que pide:
+    - el país solo, sin dirección ni ciudad (van los tres juntos o ninguno);
+    - el teléfono sin el 505, o con "+";
+    - el nombre con tildes o ñ.
+
+    Ahora va el nombre sin tildes ni símbolos, el teléfono solo con números y con
+    el 505, y el correo solo si está completo. No va dirección: no tenemos una de
+    facturación.
+  - El Powertranz simulado ahora rechaza esos datos con "3D3" y no abre la página
+    si no corre su script. Con el código viejo, las pruebas fallan como falló
+    staging.
+  - Estas reglas salen de integraciones públicas de Powertranz, no de su
+    documentación oficial. Falta confirmarlas con staging.
 - **CSP:** se revisa si el desafío de 3D Secure lleva el recuadro a otro
   dominio: se vería como un aviso de `frame-src`, y ese dominio se agregaría.
 - **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en

@@ -5,7 +5,7 @@ import { getDatabase as getAdminDatabase } from 'firebase-admin/database';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { connectDatabaseEmulator, equalTo, get, getDatabase, limitToFirst, orderByChild, query, ref, serverTimestamp, set } from 'firebase/database';
-import { startFakePowertranz } from './qa/fakePowertranz.mjs';
+import { startFakePowertranz, threeDsProblems } from './qa/fakePowertranz.mjs';
 import { bacManaguaDate } from '../src/services/bacPaymentCore.js';
 import { bacReviewRows, buildBacSettingsWrite, customerFromRecord, normalizeBacAdminSettings } from '../src/apps/manager/bac/bacAdminModel.js';
 
@@ -212,10 +212,12 @@ try {
     assert.equal(sent.body.Source, undefined);
     assert.deepEqual(sent.body.ExtendedData.HostedPage, { PageSet: 'SanMartin', PageName: 'sanmartin1' });
     assert.equal(sent.body.ExtendedData.MerchantResponseUrl, BAC_ENV.BAC_RESPONSE_URL);
-    assert.deepEqual(
-      [sent.body.BillingAddress.FirstName, sent.body.BillingAddress.LastName, sent.body.BillingAddress.EmailAddress],
-      ['Ana', 'María Pérez', 'cust-a@example.com'],
-    );
+    // 3D Secure takes names without tildes and the phone with its country code;
+    // the country alone (without line and city) failed it on staging.
+    assert.deepEqual(sent.body.BillingAddress, {
+      FirstName: 'Ana', LastName: 'Maria Perez', EmailAddress: 'cust-a@example.com', PhoneNumber: '50588880000',
+    });
+    assert.deepEqual(threeDsProblems(sent.body), []);
     const stored = await paymentOf(key);
     assert.equal(stored.status, 'awaiting_card');
     assert.equal(stored.storeBranchId, 'granada');
@@ -223,6 +225,37 @@ try {
     assert.ok(stored.spiTokenHash);
     const dump = JSON.stringify(stored);
     assert.ok(!dump.includes(PTZ_PASSWORD) && !dump.includes(fake.tokenFor(stored.transactionId)));
+  });
+
+  await test('3D Secure gets the customer data in a format it accepts', async () => {
+    const LONG = `${'a'.repeat(40)}@example.com`;
+    const cases = [
+      [{ cliente: 'José Ñamendi Muñoz', telefono: '+505 8888-1111' }, 'cust-b@example.com',
+        { FirstName: 'Jose', LastName: 'Namendi Munoz', EmailAddress: 'cust-b@example.com', PhoneNumber: '50588881111' }],
+      [{ cliente: '  Ángela  ', telefono: '505 8888 2222' }, 'cust-b@example.com',
+        { FirstName: 'Angela', LastName: 'San Martin', EmailAddress: 'cust-b@example.com', PhoneNumber: '50588882222' }],
+      [{ cliente: 'Ana (frecuente) #1 & Co.', telefono: '' }, 'cust-b@example.com',
+        { FirstName: 'Ana', LastName: 'frecuente 1 Co', EmailAddress: 'cust-b@example.com' }],
+      [{ cliente: '🙂', telefono: '0050588883333' }, LONG,
+        { FirstName: 'Cliente', LastName: 'San Martin', PhoneNumber: '50588883333' }],
+      [{ cliente: 'Luis', telefono: '123' }, 'no es correo',
+        { FirstName: 'Luis', LastName: 'San Martin' }],
+    ];
+    try {
+      for (const [order, email, expected] of cases) {
+        await adminDb.ref('storeUsers/cust-b/email').set(email);
+        await adminDb.ref('storePaymentLimits/bac/cust-b').remove();
+        await start('cust-b', await newOrder('cust-b', order));
+        const sent = fake.calls.filter((entry) => entry.path === '/spi/auth').pop();
+        assert.deepEqual(sent.body.BillingAddress, expected, order.cliente);
+        // Without email or phone 3D Secure cannot run: that one is the only problem left.
+        const problems = threeDsProblems(sent.body);
+        assert.deepEqual(problems, expected.EmailAddress || expected.PhoneNumber ? [] : ['PhoneNumber or EmailAddress'], order.cliente);
+      }
+    } finally {
+      await adminDb.ref('storeUsers/cust-b/email').set('cust-b@example.com');
+      await adminDb.ref('storePaymentLimits/bac/cust-b').remove();
+    }
   });
 
   await test('start refuses other customers, other payment methods, closed orders and far dates', async () => {

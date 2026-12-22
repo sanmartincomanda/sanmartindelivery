@@ -131,10 +131,13 @@ const gatewayPage = ({ token, transaction, fields = {} }) => {
 <input type="hidden" name="Response" value="${escapeAttribute(JSON.stringify(invalid))}"></form>
 <script>document.getElementById('answer').submit();</script></body></html>`;
   }
-  const response = {
-    SpiToken: token, TransactionIdentifier: transaction.id, OrderIdentifier: transaction.orderId, IsoResponseCode: '3D0',
-    RiskManagement: { ThreeDSecure: { AuthenticationStatus: 'Y', Eci: '05', Cavv: CAVV } }, CardBrand: 'Visa', ...BANK_EXTRAS,
-  };
+  // 3D Secure refuses billing data in the wrong format, as staging did on 22 Dec.
+  const response = transaction.threeDsProblems.length
+    ? { SpiToken: token, TransactionIdentifier: transaction.id, OrderIdentifier: transaction.orderId, IsoResponseCode: '3D3', ResponseMessage: '3DS2 error' }
+    : {
+      SpiToken: token, TransactionIdentifier: transaction.id, OrderIdentifier: transaction.orderId, IsoResponseCode: '3D0',
+      RiskManagement: { ThreeDSecure: { AuthenticationStatus: 'Y', Eci: '05', Cavv: CAVV } }, CardBrand: 'Visa', ...BANK_EXTRAS,
+    };
   return `<!doctype html><html lang="es"><head><meta charset="utf-8">
 <style>body{font-family:system-ui,sans-serif;margin:0;padding:24px;color:#1f2937}h2{font-size:18px;margin:0 0 6px}p{margin:0 0 16px;color:#586875;font-size:14px}
 label{display:block;font-size:13px;margin:10px 0 4px}input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #c0c9d2;border-radius:6px;font-size:15px}
@@ -187,7 +190,7 @@ const PORT = 5186;
 const DATABASE_HOST = 'demo-bac-tienda-default-rtdb.firebaseio.com';
 const BASE = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'qa-local-2026';
-const ANA = { uid: 'qa-bac-ana', email: 'ana.bac.qa@example.com', nombre: 'Ana Prueba', codigo: 'TV-0003C-QA03', telefono: '88880003' };
+const ANA = { uid: 'qa-bac-ana', email: 'ana.bac.qa@example.com', nombre: 'Ana Peña Prueba', codigo: 'TV-0003C-QA03', telefono: '88880003' };
 const PRODUCTS = {
   QA_LOMO: { code: 'QA_LOMO', name: 'LOMO DE RES QA', price: 300, unit: 'lb', category: 'res', active: true, minQuantity: 1, quantityStep: 1, image: '/tienda/page/product-gold.jpg' },
   QA_SALSA: { code: 'QA_SALSA', name: 'SALSA CRIOLLA QA', price: 80, unit: 'unidad', category: 'res', active: true, minQuantity: 1, quantityStep: 1, image: '/tienda/page/product-birria.jpg' },

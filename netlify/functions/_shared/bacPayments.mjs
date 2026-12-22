@@ -616,13 +616,38 @@ export const staffPaymentView = (payment = {}) => ({
 // ---------------------------------------------------------------------------
 // Start: reserve on the hosted page.
 
+// 3D Secure checks the billing data Powertranz passes on, and one field in the
+// wrong format fails the whole verification (3D3 "3DS2 error"): staging did so
+// on 22 Dec. Public Powertranz integrations document these rules:
+// - names: plain letters, digits, spaces, apostrophes and dashes; no tildes or ñ;
+const plainName = (value, max) => String(value || '')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^A-Za-z0-9' -]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+
 const splitName = (fullName = '') => {
-  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
-  return { first: (parts.shift() || 'Cliente').slice(0, 30), last: (parts.join(' ') || 'San Martin').slice(0, 30) };
+  const parts = plainName(fullName, 120).split(' ').filter(Boolean);
+  return { first: plainName(parts.shift(), 30) || 'Cliente', last: plainName(parts.join(' '), 30) || 'San Martin' };
 };
 
+// - phone: digits only, with the country code (8 digits is a number from Nicaragua);
+export const phoneFor3ds = (value) => {
+  const digits = String(value || '').replace(/\D/g, '').replace(/^00/, '');
+  if (digits.length === 8) return `505${digits}`;
+  return digits.length >= 10 && digits.length <= 15 ? digits : '';
+};
+
+// - email: a whole address of at most 50 characters (a cut one is not valid);
+const emailFor3ds = (value) => {
+  const email = String(value || '').trim();
+  return email.length <= 50 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+};
+
+// - address: line, city and country go together or not at all. We have no
+//   billing address (a delivery or pickup address is not one), so none is sent.
 const buildAuthRequest = ({ config, transactionId, orderKey, amount, order, email }) => {
   const name = splitName(order.cliente);
+  const emailAddress = emailFor3ds(email);
+  const phoneNumber = phoneFor3ds(order.telefono);
   return {
     TransactionIdentifier: transactionId,
     TotalAmount: amount,
@@ -633,9 +658,8 @@ const buildAuthRequest = ({ config, transactionId, orderKey, amount, order, emai
     BillingAddress: {
       FirstName: name.first,
       LastName: name.last,
-      CountryCode: '558',
-      ...(email ? { EmailAddress: email.slice(0, 50) } : {}),
-      ...(order.telefono ? { PhoneNumber: String(order.telefono).replace(/[^\d+]/g, '').slice(0, 20) } : {}),
+      ...(emailAddress ? { EmailAddress: emailAddress } : {}),
+      ...(phoneNumber ? { PhoneNumber: phoneNumber } : {}),
     },
     ExtendedData: {
       ThreeDSecure: { ChallengeWindowSize: 5, ChallengeIndicator: '01' },
