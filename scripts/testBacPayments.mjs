@@ -98,7 +98,7 @@ const postResponse = (fields) => responseHandler({
   headers: { 'content-type': 'application/x-www-form-urlencoded' },
   body: new URLSearchParams(fields).toString(),
 });
-const hpp = async (orderKey, { status = 'Y', iso = '3D0', token, transactionId } = {}) => {
+const hpp = async (orderKey, { status = 'Y', iso = '3D0', token, transactionId, extra = {} } = {}) => {
   const payment = await paymentOf(orderKey);
   const txId = transactionId || payment.transactionId;
   const spiToken = token ?? fake.tokenFor(txId);
@@ -108,6 +108,7 @@ const hpp = async (orderKey, { status = 'Y', iso = '3D0', token, transactionId }
       IsoResponseCode: iso, TransactionIdentifier: txId, OrderIdentifier: orderKey, SpiToken: spiToken,
       ResponseMessage: `Simulated ${iso}`,
       RiskManagement: { ThreeDSecure: { AuthenticationStatus: status, Eci: '05' } },
+      ...extra,
     }),
   });
 };
@@ -333,12 +334,51 @@ try {
       assert.equal(stored.declineReason, reason);
       assert.equal(fake.transactions.get(transactionId).paymentCalls, 0);
       // What Powertranz sent stays on the payment and in its history, to diagnose the rejection.
-      const sent = { isoResponseCode: post.iso || '3D0', message: `Simulated ${post.iso || '3D0'}`, authenticationStatus: post.status, eci: '05' };
+      const sent = {
+        isoResponseCode: post.iso || '3D0', message: `Simulated ${post.iso || '3D0'}`, authenticationStatus: post.status, eci: '05',
+        detail: {
+          fields: ['IsoResponseCode', 'OrderIdentifier', 'ResponseMessage', 'RiskManagement', 'TransactionIdentifier'],
+          threeDs: { AuthenticationStatus: post.status, Eci: '05' },
+        },
+      };
       assert.deepEqual(stored.bankResponse, sent, reason);
       const declinedEvent = Object.values(stored.history || {}).find((entry) => entry.event === 'declined');
       assert.deepEqual({ ...declinedEvent, at: 0 }, { at: 0, event: 'declined', by: 'powertranz', reason, ...sent }, reason);
       assert.ok(!JSON.stringify(stored).includes(fake.tokenFor(transactionId)), 'no token kept');
     }
+
+    // A 3DS2 error keeps what Powertranz said about it, never card data.
+    {
+      const key = await newOrder('cust-a');
+      await start('cust-a', key);
+      const { transactionId } = await paymentOf(key);
+      await hpp(key, {
+        iso: '3D3', status: '',
+        extra: {
+          ResponseMessage: '3DS2 error',
+          Errors: [{ Code: '58', Message: 'Invalid 3DS field: billAddrState' }, { Code: '99', Message: 'Card 4012000000020071 not enrolled' }],
+          RiskManagement: { ThreeDSecure: {
+            AuthenticationStatus: '', Eci: '', Cavv: 'AAABBJgJIwAAAAAAAAAAAAAAAAA=', Xid: 'XID-SECRET', ProtocolVersion: '2.2.0',
+            TransStatusReason: '01', CardholderInfo: 'Llame a su banco', Nested: { DeviceChannel: '02' },
+          } },
+          PanToken: 'tok_4012000000020071', CardBrand: 'Visa', CardSuffix: '0071',
+        },
+      });
+      const stored = await paymentOf(key);
+      assert.equal(stored.declineReason, '3DS_ERROR');
+      assert.deepEqual(stored.bankResponse.detail, {
+        fields: ['Errors', 'IsoResponseCode', 'OrderIdentifier', 'ResponseMessage', 'RiskManagement', 'TransactionIdentifier'],
+        errors: [{ code: '58', message: 'Invalid 3DS field: billAddrState' }, { code: '99', message: 'Card # not enrolled' }],
+        threeDs: { AuthenticationStatus: '', Eci: '', ProtocolVersion: '2.2.0', TransStatusReason: '01' },
+      });
+      const declinedEvent = Object.values(stored.history || {}).find((entry) => entry.event === 'declined');
+      assert.deepEqual(declinedEvent.detail, stored.bankResponse.detail);
+      const dump = JSON.stringify(stored);
+      for (const secret of ['4012000000020071', 'AAABBJgJ', 'XID-SECRET', 'tok_', 'PanToken', 'Cavv', 'Llame a su banco', fake.tokenFor(transactionId)]) {
+        assert.ok(!dump.includes(secret), `kept ${secret}`);
+      }
+    }
+
     const key = await newOrder('cust-a');
     await start('cust-a', key);
     await hpp(key, { status: 'N' });

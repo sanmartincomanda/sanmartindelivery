@@ -786,6 +786,33 @@ const readThreeDs = (response = {}) => {
   };
 };
 
+// The rest of what Powertranz posted, to diagnose an error such as 3D3 "3DS2
+// error": the names of its fields, its error codes and messages, and the 3D
+// Secure fields. Never card data: values are short, the 3D Secure proof (CAVV,
+// XID) and anything named like a card or token is left out (not even its name),
+// and long numbers are replaced with #.
+const SAFE_FIELD = /^[A-Za-z0-9_]{1,40}$/;
+const SECRET_FIELD = /cavv|xid|authenticationvalue|token|pan|card|cvv|expir/i;
+const shortValue = (value) => (['string', 'number', 'boolean'].includes(typeof value)
+  ? String(value).replace(/\d{6,}/g, '#').replace(/[\u0000-\u001f]/g, ' ').slice(0, 120)
+  : undefined);
+const responseDetailOf = (response = {}) => {
+  const errors = (Array.isArray(response.Errors) ? response.Errors : []).slice(0, 5)
+    .map((entry) => ({ code: shortValue(entry?.Code ?? entry?.code) || '', message: shortValue(entry?.Message ?? entry?.message) || '' }));
+  const tds = response?.RiskManagement?.ThreeDSecure || response?.ThreeDSecure || {};
+  const threeDs = {};
+  for (const [key, value] of Object.entries(tds && typeof tds === 'object' ? tds : {}).slice(0, 30)) {
+    if (!SAFE_FIELD.test(key) || SECRET_FIELD.test(key)) continue;
+    const short = shortValue(value);
+    if (short !== undefined) threeDs[key] = short;
+  }
+  return {
+    fields: Object.keys(response).filter((key) => SAFE_FIELD.test(key) && !SECRET_FIELD.test(key)).sort().slice(0, 40),
+    ...(errors.length ? { errors } : {}),
+    ...(Object.keys(threeDs).length ? { threeDs } : {}),
+  };
+};
+
 export const parseResponsePost = (fields = {}) => {
   let response = fields.Response ?? fields.response ?? '';
   if (typeof response === 'string') {
@@ -804,6 +831,7 @@ export const parseResponsePost = (fields = {}) => {
     isoResponseCode: String(response.IsoResponseCode || '').toUpperCase(),
     responseMessage: ptzMessage(response),
     threeDs: readThreeDs(response),
+    detail: responseDetailOf(response),
   };
 };
 
@@ -814,6 +842,7 @@ const bankResponseOf = (post) => ({
   message: post.responseMessage,
   authenticationStatus: post.threeDs.status.replace(/[^A-Z]/g, '').slice(0, 2),
   eci: post.threeDs.eci.replace(/[^0-9A-Za-z]/g, '').slice(0, 4),
+  detail: post.detail,
 });
 
 const decideThreeDs = (post, settings) => {
