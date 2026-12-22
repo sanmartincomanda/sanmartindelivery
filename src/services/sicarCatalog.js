@@ -1,4 +1,6 @@
-const DEFAULT_SICAR_BRIDGE_URL = import.meta.env.VITE_SICAR_BRIDGE_URL || 'http://127.0.0.1:3077';
+import { IS_LAB } from './labEnvironment.js';
+
+const DEFAULT_SICAR_BRIDGE_URL = (import.meta.env || {}).VITE_SICAR_BRIDGE_URL || 'http://127.0.0.1:3077';
 
 const parseJsonResponse = async (response) => {
   const payload = await response.json().catch(() => null);
@@ -37,12 +39,35 @@ const buildSicarBridgeFetchError = (error) => {
   );
 };
 
-const fetchSicarBridge = async (path, options = {}) => {
+// The lab never talks to SICAR: the bridge runs on the store computer and works
+// on the real database, so nothing from the lab may reach it, not even a check.
+export const SICAR_LAB_MESSAGE = 'En el laboratorio no se usa SICAR.';
+
+export const sicarBridgeRequest = async (path, options = {}, { lab = IS_LAB, fetchImpl = globalThis.fetch } = {}) => {
+  if (lab) throw new Error(SICAR_LAB_MESSAGE);
   try {
-    return await fetch(`${getSicarBridgeUrl()}${path}`, options);
+    return await fetchImpl(`${getSicarBridgeUrl()}${path}`, options);
   } catch (error) {
     throw buildSicarBridgeFetchError(error);
   }
+};
+
+const fetchSicarBridge = (path, options = {}) => sicarBridgeRequest(path, options);
+
+// In the lab the quote is simulated: the order counts as quoted at the total
+// Comanda saved, so a BAC card can be charged as in the store. Nothing goes to
+// SICAR and the customer gets no message.
+const writeLabQuoteToFirebase = async (orderKey, patch) => {
+  const [{ database }, { ref, update }] = await Promise.all([import('../firebase'), import('firebase/database')]);
+  await update(ref(database, `orders/${orderKey}/sicarQuote`), patch);
+};
+
+export const labSicarQuote = async (orderKey, { applyToFirebase = false, now = Date.now(), writeQuote = writeLabQuoteToFirebase } = {}) => {
+  const nowIso = new Date(now).toISOString();
+  if (applyToFirebase) {
+    await writeQuote(orderKey, { status: 'linked', labSimulated: true, lastSyncedAt: nowIso, lastAppliedAt: nowIso });
+  }
+  return { ok: true, labSimulated: true, quote: { items: [] }, whatsappMessage: '' };
 };
 
 export async function getSicarBridgeHealth() {
@@ -138,6 +163,9 @@ export async function syncSicarQuoteForOrder(orderKey, options = {}) {
   const cleanOrderKey = String(orderKey || '').trim();
   if (!cleanOrderKey) {
     throw new Error('Falta el identificador del pedido.');
+  }
+  if (options.lab ?? IS_LAB) {
+    return labSicarQuote(cleanOrderKey, { applyToFirebase: options.applyToFirebase === true, writeQuote: options.writeLabQuote });
   }
 
   const response = await fetchSicarBridge('/api/sicar/quote', {

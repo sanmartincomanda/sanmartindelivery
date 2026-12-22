@@ -157,3 +157,62 @@ test('BAC on the real site is unchanged', () => {
   }
   assert.equal(bacReturnOrigin({}, PRODUCTION), 'https://tienda.sanmartinsr.com');
 });
+
+test('the lab never calls the SICAR bridge, and Comanda can still confirm a weighed total', async () => {
+  const { SICAR_LAB_MESSAGE, labSicarQuote, sicarBridgeRequest, syncSicarQuoteForOrder } = await import('../src/services/sicarCatalog.js');
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return { ok: true, json: async () => ({}) }; };
+
+  // The bridge runs on the store computer and works on the real database.
+  await assert.rejects(sicarBridgeRequest('/api/sicar/health', {}, { lab: true, fetchImpl }), { message: SICAR_LAB_MESSAGE });
+  await assert.rejects(sicarBridgeRequest('/api/sicar/quote', { method: 'POST' }, { lab: true, fetchImpl }), { message: SICAR_LAB_MESSAGE });
+  assert.deepEqual(calls, []);
+  // Outside the lab, nothing changes.
+  await sicarBridgeRequest('/api/sicar/health', {}, { lab: false, fetchImpl });
+  assert.deepEqual(calls, ['http://127.0.0.1:3077/api/sicar/health']);
+
+  // Saving quantities in the lab marks the quote ready, only on that order.
+  const writes = [];
+  const writeLabQuote = async (orderKey, patch) => { writes.push([orderKey, patch]); };
+  const result = await syncSicarQuoteForOrder('2026-12-22-GR-006', { applyToFirebase: true, lab: true, writeLabQuote });
+  assert.equal(result.labSimulated, true);
+  assert.deepEqual(result.quote.items, []);
+  assert.equal(result.whatsappMessage, '', 'no message for the customer');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], '2026-12-22-GR-006');
+  assert.equal(writes[0][1].status, 'linked');
+  assert.equal(writes[0][1].labSimulated, true);
+  assert.deepEqual(calls, ['http://127.0.0.1:3077/api/sicar/health'], 'SICAR not called');
+  // Without applyToFirebase nothing is written.
+  await labSicarQuote('2026-12-22-GR-006', { applyToFirebase: false, writeQuote: writeLabQuote });
+  assert.equal(writes.length, 1);
+
+  // Every call to the bridge goes through the lab check.
+  const source = readFileSync(new URL('../src/services/sicarCatalog.js', import.meta.url), 'utf8');
+  assert.equal((source.match(/(?<![\w.])fetch\(/g) || []).length, 0, 'no direct fetch');
+  assert.equal((source.match(/\bfetchImpl\(/g) || []).length, 1, 'one fetch, behind the lab check');
+  assert.match(source, /if \(lab\) throw new Error\(SICAR_LAB_MESSAGE\);\s+try \{\s+return await fetchImpl\(/);
+});
+
+test('the other local bridges (live orders, history, CRM) stay off at the lab address', async () => {
+  const { canUseLocalOpsBridge } = await import('../src/services/opsBridge.js');
+  const { canUseLocalCrmBridge } = await import('../src/services/crmBridge.js');
+  // historyBridge imports without extensions; its host list must match crmBridge's.
+  const hostsOf = (file) => readFileSync(new URL(`../src/services/${file}`, import.meta.url), 'utf8')
+    .match(/const TRUSTED_PUBLIC_BRIDGE_HOSTS = (\[[\s\S]*?\]);/)[1];
+  assert.equal(hostsOf('historyBridge.js'), hostsOf('crmBridge.js'));
+  assert.match(readFileSync(new URL('../src/services/historyBridge.js', import.meta.url), 'utf8'),
+    /cleanHost === trustedHost \|\| cleanHost\.endsWith\(`\.\$\{trustedHost\}`\)/);
+
+  const previous = globalThis.window;
+  try {
+    const at = (hostname) => { globalThis.window = { location: { hostname } }; return [canUseLocalOpsBridge(), canUseLocalCrmBridge()]; };
+    assert.deepEqual(at(new URL(PRIME).hostname), [false, false]);
+    assert.deepEqual(at('bac-lab--verdant-youtiao-5cd9d3.netlify.app'), [false, false]);
+    // The real sites keep using them, as today.
+    assert.deepEqual(at('admintv.sanmartinsr.com'), [true, true]);
+    assert.deepEqual(at('verdant-youtiao-5cd9d3.netlify.app'), [true, true]);
+  } finally {
+    if (previous === undefined) delete globalThis.window; else globalThis.window = previous;
+  }
+});

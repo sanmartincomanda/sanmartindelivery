@@ -256,6 +256,12 @@ SICAR, no mueve inventario, no da puntos y no avisa a clientes.
   - hacen que el banco responda al laboratorio, no a la tienda.
 - Las tareas programadas (el cobro cada 15 minutos y el vencimiento Gold) solo
   corren en la publicación real. En el laboratorio, el cobro se hace desde Comanda.
+- **Nunca llama a SICAR.** El puente de SICAR corre en la computadora de la tienda
+  y trabaja sobre la base real, así que el laboratorio no lo llama nunca, ni
+  para revisar si está encendido: muestra "En el laboratorio no se usa SICAR.".
+  Al tocar "Guardar cantidades y sincronizar SICAR", Comanda guarda el total
+  pesado y da la cotización por lista (`labSimulated`), para que se pueda cobrar
+  la tarjeta igual que en la tienda. No sale el mensaje de WhatsApp al cliente.
 - **Para la tienda real no cambia nada de lo que ve el cliente.** Netlify corre un
   paso más al construir, que en la publicación real solo anota "production". Si se
   usan vistas previas de Netlify, sus funciones ya no pueden escribir en la base
@@ -576,6 +582,17 @@ y yo corro las pruebas.
     staging 77702281, o para córdobas. Eso lo ven y lo arreglan ellos. El correo
     salió el 22 de diciembre, con los `TransactionIdentifier` de cada intento.
     De nuestro lado no queda nada por cambiar hasta que respondan.
+  - **22 de diciembre, después de que Powertranz arregló la cuenta:** apareció
+    el desafío del banco (simulador DS/ACS, clave `3ds2`) y salió la **primera
+    reserva aprobada**: pedido GR-006, C$234.70, con la Visa con desafío
+    V2-03-YA. La tienda mostró "Tarjeta autorizada".
+  - **El cobro al pesar no salía en el laboratorio:** para cobrar, Comanda pide
+    que alguien confirme el total pesado con "Guardar cantidades y sincronizar
+    SICAR", aunque el peso quede exacto (marcar "Preparado" solo no alcanza, para
+    no cobrar nunca un pedido que nadie pesó). En el laboratorio ese botón
+    llamaba al puente de SICAR, que no está, y al fallar deshacía lo guardado.
+    Ahora el laboratorio no llama a SICAR y da la cotización por lista (ver
+    "Cómo funciona el laboratorio"). La tienda real no cambia.
 - **Tarjetas de prueba:** cualquier vencimiento futuro y cualquier código de 3
   dígitos (4 en Amex). La clave del desafío es `3ds2`. Esta lista coincide con la
   del plugin de BAC para WooCommerce.
