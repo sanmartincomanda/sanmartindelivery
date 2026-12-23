@@ -6,6 +6,7 @@ import { FirstOrderRewardSelector } from '../../src/components/FirstOrderRewardE
 import { useRetailFocusLayers } from '../../src/components/storefront/useRetailNavigation';
 import { getRouteSanMartinSlots } from '../../src/services/routeSanMartin';
 import { ORDER_FULFILLMENT_DELIVERY, ORDER_FULFILLMENT_PICKUP } from '../../src/services/orders';
+import { describeOrderPlacedPoints, findRewardReachedByPurchase, getPendingOrderPoints } from '../../src/services/storeRewardPending';
 
 const address = { id: 'qa-home', nombre: 'Casa', direccion: 'Dirección de prueba en Granada', referencia: 'Portón azul', ubicacion: { lat: 11.93, lng: -85.953, label: 'Granada' }, predeterminada: true };
 const user = { firebaseKey: 'qa-not-a-real-account', telefono: '50500000000', ...address, nombre: 'Cliente de prueba', direccionesGuardadas: [address] };
@@ -47,6 +48,14 @@ function Fixture() {
   const settings = { enabled: true, pointsPerCurrencyUnit: 1 };
   const setScreenFromMenu = (view) => { if (view === 'profile') setScreen('profile'); else setProfile(view); };
   const slots = getRouteSanMartinSlots(new Date('2026-10-06T18:00:00-06:00'));
+  // Miembro Gold: ?pending adds an online order whose points are on the way,
+  // ?balance=N sets the balance, ?goldOn shows the invoice-points screen.
+  const balance = Number(params.get('balance') || 804);
+  const pendingOrders = params.has('pending')
+    ? getPendingOrderPoints([{ firebaseKey: 'qa-pending', orderNumber: 'GR-014', estado: 'Preparado', timestamp: Date.now() - 3600000, fulfillmentType: ORDER_FULFILLMENT_DELIVERY, rewardPoints: { status: 'pending', estimatedPoints: 31 } }])
+    : [];
+  const goldReachReward = findRewardReachedByPurchase(rewards, balance, pendingOrders, 26);
+  const goldOn = params.has('goldOn');
   return <div className="store-shell storefront-public-v2 storefront-brand-v3 storefront-retail" data-retail-tab={screen}>
     <style>{`.store-checkout-icon { grid-area: icon; width: 36px; height: 36px; }`}</style>
     <main style={{ padding: 16 }}>
@@ -67,7 +76,7 @@ function Fixture() {
       alternateDelivery={alternate} alternateLocating={false} notes={notes} submitting={false} appliedCoupon={coupon}
       couponDiscount={discount} discountBenefit={coupon ? { source: 'coupon', label: 'Cupón QA', amount: discount } : null} couponInput={couponInput} couponMessage={couponMessage}
       approximateTotalAmount={total - discount + fee} discountedProductTotal={total - discount} deliveryQuote={{ available: !unavailable, deliveryFree: fee === 0 }}
-      deliverySummary={{ title: 'Cobertura', message: unavailable ? 'Esta dirección está fuera de cobertura.' : 'Dirección con cobertura.' }} deliveryFeeAmount={fee} estimatedRewardPoints={26}
+      deliverySummary={{ title: 'Cobertura', message: unavailable ? 'Esta dirección está fuera de cobertura.' : 'Dirección con cobertura.' }} deliveryFeeAmount={fee} estimatedRewardPoints={26} goldReachReward={goldReachReward}
       storeOperationStatus={{ open: !params.has('closed') }} storeClosedMessage="Cerrado. Abre mañana a las 6:45 a. m." totalAmount={total}
       rewardSettings={settings} selectedReward={reward} firstOrderRewardEnabled={giftEnabled} firstOrderProgress={{ currentTier: { id: 'qa-tier' }, progress: 80, amount: total, targetAmount: 1500 }} selectedFirstOrderGift={selectedGift}
       defaultLocation={address.ubicacion} selectedBranch={branch} onClose={() => setScreen('profile')}
@@ -82,9 +91,9 @@ function Fixture() {
       onRemoveCoupon={() => { setCoupon(null); setCouponMessage(''); }} onStoreClosed={() => setClosedModal(true)}
       onSubmit={() => { setSubmitted({ items, customer, mode, slot, deliveryMode, alternate, coupon, reward, selectedGift, notes, total: total - discount + fee }); setScreen('confirmation'); }} />}
     {profile && <ProfileSheet view={profile} user={user} defaultLocation={address.ubicacion} onClose={() => setProfile('')} onSave={(value) => { setSaved(value); setProfile(''); }} onSignOut={() => setScreen('signedout')} />}
-    <StoreRewardsSheet open={gold} currentUser={user} settings={settings} rewards={rewards} account={{ pointsBalance: 804 }} transactions={[{ id: 'qa-tx', type: 'earned', signedPoints: 40, createdAt: 1791304920000, note: 'Pedido de prueba' }]} cartAmount={total} selectedReward={reward} onSelectReward={(item) => { setReward({ rewardId: item.id, rewardName: item.name, image: item.image }); setGold(false); }} onClearSelectedReward={() => setReward(null)} onClose={() => setGold(false)} />
+    <StoreRewardsSheet open={gold} currentUser={user} settings={settings} rewards={rewards} account={{ pointsBalance: balance }} pendingOrders={pendingOrders} goldProgram={goldOn ? { enabled: true, qrValidityHours: 24 } : null} pendingInvoices={goldOn ? [{ id: 'qa-invoice', reference: '1203', branchId: 'granada', tillId: '1', status: 'claimable', points: 18 }] : []} transactions={[{ id: 'qa-tx', type: 'earned', signedPoints: 40, createdAt: 1791304920000, note: 'Pedido de prueba' }]} cartAmount={total} selectedReward={reward} onSelectReward={(item) => { setReward({ rewardId: item.id, rewardName: item.name, image: item.image }); setGold(false); }} onClearSelectedReward={() => setReward(null)} onClose={() => setGold(false)} />
     <FirstOrderRewardSelector open={giftOpen} items={params.has('soldout') ? [] : [gift]} selectedItem={selectedGift} onSelect={setSelectedGift} onClose={() => setGiftOpen(false)} />
-    {screen === 'confirmation' && <OrderSuccessSheet retail onClose={() => { setScreen('activity'); setSelectedOrderId('qa-order-0'); }} />}
+    {screen === 'confirmation' && <OrderSuccessSheet retail pointsMessage={params.has('guest') ? '' : describeOrderPlacedPoints({ points: 26, pickup: mode === ORDER_FULFILLMENT_PICKUP })} onClose={() => { setScreen('activity'); setSelectedOrderId('qa-order-0'); }} />}
     {closedModal && <StoreClosedNoticeModal scheduleRows={[{ key: 'qa-mon', label: 'Lunes a sábado', summary: '6:45 a. m. – 5:00 p. m.' }]} onClose={() => setClosedModal(false)} />}
   </div>;
 }

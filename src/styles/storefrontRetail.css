@@ -310,6 +310,11 @@ html body .store-shell.storefront-brand-v3.storefront-retail .retail-checkout-fo
 .storefront-retail .retail-benefit h2 { margin: 8px 0; }
 .storefront-retail .retail-benefit p { font-size: 13px; color: var(--retail-muted); }
 .storefront-retail .retail-gold-benefit > .store-checkout-icon { color: #806023 !important; }
+.storefront-retail .retail-gold-benefit p strong { color: var(--retail-ink); }
+/* The checkout panel takes the width of its content on a computer: these
+   notices wrap inside the width the panel already has instead of widening it. */
+.storefront-retail .retail-benefit p.retail-gold-points { width: 0; min-width: 100%; }
+.storefront-retail .retail-benefit p.retail-gold-reach { color: #614916; font-weight: 700; }
 .storefront-retail .retail-gift-line { display: flex; align-items: center; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--retail-line); }
 .storefront-retail .retail-gift-line img { width: 50px; height: 50px; object-fit: contain; }
 .storefront-retail .retail-gift-line > div { flex: 1; display: grid; font-size: 13px; }
@@ -345,6 +350,7 @@ html body .store-shell.storefront-brand-v3.storefront-retail .retail-success-scr
 .storefront-retail .retail-success-screen h1 { margin: 0 !important; }
 .storefront-retail .retail-success-screen p { margin: 0 0 16px; font-size: 14px; color: var(--retail-muted); }
 .storefront-retail .retail-success-screen .store-button { width: 100%; max-width: 340px; }
+.storefront-retail .retail-success-screen p.retail-success-points { max-width: 340px; margin: -8px 0 16px; padding: 10px 14px; border-radius: 10px; background: #f8f3e7; color: #614916; font-weight: 600; }
 .storefront-retail .retail-success-mark { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: #edf6ef; color: #287542; }
 .storefront-retail .retail-success-mark svg { width: 32px; height: 32px; }
 html body .store-shell.storefront-brand-v3.storefront-retail .store-status-card { border: 1px solid var(--retail-line) !important; border-radius: 10px !important; padding: 16px !important; background: #fff !important; box-shadow: none !important; }
@@ -404,6 +410,8 @@ html body .storefront-retail .sm-gold-hero :is(span,strong) { color: inherit !im
 html body .storefront-retail .sm-gold-history-button { background: #73581e !important; border-radius: 8px !important; color: #fff !important; }
 html body .storefront-retail .sm-gold-history-button span { color: #fff !important; }
 html body .storefront-retail .sm-gold-reward-card { background: #fff !important; border: 1px solid var(--retail-line) !important; border-radius: 12px !important; box-shadow: none !important; }
+html body .storefront-retail .sm-gold-reward-card.is-on-the-way { border-color: #d9c38c !important; }
+html body .storefront-retail .sm-gold-reward-copy .sm-gold-reward-pending { color: #614916 !important; }
 html body .storefront-retail .sm-gold-reward-image { background: #f8f8f5 !important; }
 html body .storefront-retail .sm-gold-reward-image img { object-fit: contain !important; }
 html body .storefront-retail .sm-gold-reward-button { border-radius: 8px !important; min-height: 44px; background: var(--retail-blue) !important; }

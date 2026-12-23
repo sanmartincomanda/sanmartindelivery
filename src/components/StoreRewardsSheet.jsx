@@ -9,7 +9,9 @@ import SanMartinGoldIcon from './SanMartinGoldIcon';
 import '../App.css';
 import { SAN_MARTIN_THEME } from '../styles/sanMartinTheme';
 import { RetailBackActions } from './storefront/RetailHomeNavigation';
-import { GoldHowItWorks, GoldInvoiceMemberPanel, GoldMovementsList } from './gold/GoldInvoiceMember';
+import { GoldHowItWorks, GoldInvoiceMemberPanel, GoldMovementsList, GoldPendingPoints } from './gold/GoldInvoiceMember';
+import { formatGoldPoints } from '../services/goldMembership';
+import { describeRewardReachedByOrder, pendingOrderThatReaches, sumPendingOrderPoints } from '../services/storeRewardPending';
 
 const CLUB_DISPLAY_NAME = 'Miembro Gold San Martin Granada';
 const CLUB_THEME = {
@@ -311,6 +313,7 @@ function RewardCard({
   reward,
   status,
   pointsBalance,
+  reachedBy = null,
   selectedReward,
   cartAmount,
   onSelectReward,
@@ -327,6 +330,8 @@ function RewardCard({
   const missingPoints = Math.max(0, Number(reward.pointsRequired || 0) - Number(pointsBalance || 0));
   const isSelected = selectedReward?.rewardId === reward.id;
   const canRedeem = status.status === 'available';
+  // A pending online order reaches it: say when, instead of the missing points.
+  const onTheWay = !canRedeem && !isSelected && status.status === 'locked' && Boolean(reachedBy);
 
   const statusLabel = isSelected
     ? 'Elegido'
@@ -336,11 +341,13 @@ function RewardCard({
         ? 'Agotado'
         : status.status === 'min_purchase'
           ? 'En tu pedido'
-          : `${missingPoints} pts`;
+          : onTheWay
+            ? 'En camino'
+            : `${missingPoints} pts`;
 
   return (
     <article
-      className={`sm-gold-reward-card${canRedeem ? ' is-unlocked' : ' is-locked'}${isSelected ? ' is-selected' : ''}`}
+      className={`sm-gold-reward-card${canRedeem ? ' is-unlocked' : onTheWay ? ' is-on-the-way' : ' is-locked'}${isSelected ? ' is-selected' : ''}`}
     >
       <div className="sm-gold-reward-image">
         {reward.image ? (
@@ -362,6 +369,7 @@ function RewardCard({
       <div className="sm-gold-reward-copy">
         <strong>{reward.name}</strong>
         <span>{Number(reward.pointsRequired || 0)} pts</span>
+        {onTheWay ? <small className="sm-gold-reward-pending">{describeRewardReachedByOrder(reachedBy)}</small> : null}
 
         {canRedeem && choiceGroups.map((group) => (
           <div key={group.choiceGroup} className="sm-gold-reward-choices">
@@ -963,6 +971,8 @@ export default function StoreRewardsSheet({
   // screen is exactly as before.
   goldProgram = null,
   pendingInvoices = [],
+  // Online orders whose points are on the way (storeRewardPending).
+  pendingOrders = [],
   onScanInvoice,
 }) {
   const [localView, setLocalView] = useState('rewards');
@@ -973,6 +983,7 @@ export default function StoreRewardsSheet({
   const setActiveView = onViewChange || setLocalView;
   const screenScrollRef = useRef(null);
   const pointsBalance = Number(account?.pointsBalance || 0);
+  const pendingOrderPoints = sumPendingOrderPoints(pendingOrders);
   const rewardSummary = useMemo(
     () => buildCustomerRewardSummary(rewards, pointsBalance, cartAmount, settings),
     [rewards, pointsBalance, cartAmount, settings]
@@ -1018,6 +1029,7 @@ export default function StoreRewardsSheet({
           reward={reward}
           status={status}
           pointsBalance={pointsBalance}
+          reachedBy={pendingOrderThatReaches(reward.pointsRequired, pointsBalance, pendingOrders)}
           selectedReward={selectedReward}
           cartAmount={cartAmount}
           busy={rewardActionBusy}
@@ -1083,9 +1095,19 @@ export default function StoreRewardsSheet({
                   account={account}
                   currentUser={currentUser}
                   pendingInvoices={pendingInvoices}
+                  pendingOrders={pendingOrders}
                   onScanInvoice={onScanInvoice}
                   onOpenHowItWorks={() => setActiveView('how')}
                 />
+              ) : !goldInvoicesOn && activeView === 'rewards' && pendingOrderPoints > 0 ? (
+                <div className="gold-inv-member">
+                  <ul className="gold-inv-chips" aria-label="Otros puntos">
+                    <li>
+                      <span>Pendientes</span>
+                      <strong>{formatGoldPoints(pendingOrderPoints)}</strong>
+                    </li>
+                  </ul>
+                </div>
               ) : null}
 
               {activeView === 'how' ? (
@@ -1111,8 +1133,10 @@ export default function StoreRewardsSheet({
                     <span>{pointsBalance} pts</span>
                   </div>
                   {goldInvoicesOn ? (
-                    <GoldMovementsList transactions={transactionList} pendingInvoices={pendingInvoices} />
-                  ) : transactionList.length > 0 ? (
+                    <GoldMovementsList transactions={transactionList} pendingInvoices={pendingInvoices} pendingOrders={pendingOrders} />
+                  ) : null}
+                  {!goldInvoicesOn ? <GoldPendingPoints pendingOrders={pendingOrders} /> : null}
+                  {goldInvoicesOn ? null : transactionList.length > 0 ? (
                     <div className="sm-gold-transactions-list">
                       {transactionList.map((transaction) => (
                         <TransactionPreviewItem key={transaction.id} transaction={transaction} />

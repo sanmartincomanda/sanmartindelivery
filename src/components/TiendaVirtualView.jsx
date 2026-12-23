@@ -219,6 +219,11 @@ import {
   subscribeStoreRewardTransactions,
   subscribeStoreRewards,
 } from '../services/storeRewards';
+import {
+  describeOrderPlacedPoints,
+  findRewardReachedByPurchase,
+  getPendingOrderPoints,
+} from '../services/storeRewardPending';
 import { getFailedOrderRewardMessage, releaseRewardAfterFailedOrder } from '../services/storeRewardRelease.js';
 import {
   checkFirstOrderRewardEligibility,
@@ -3229,6 +3234,20 @@ export default function TiendaVirtualView({
   const estimatedRewardPoints = useMemo(
     () => calculateEarnedRewardPoints(discountedProductTotal, rewardSettings),
     [discountedProductTotal, rewardSettings]
+  );
+  // Miembro Gold: points of orders that have not left are not in the balance
+  // yet (the sync credits them when the order is sent). Shown, never credited.
+  const pendingOrderPoints = useMemo(
+    () => (rewardSettings?.enabled === false
+      ? []
+      : getPendingOrderPoints(customerOrders, { now: currentTimeMs, formatCode: (order) => formatOrderNumber(order) })),
+    [customerOrders, currentTimeMs, rewardSettings?.enabled]
+  );
+  const checkoutGoldReachReward = useMemo(
+    () => (currentUser
+      ? findRewardReachedByPurchase(storeRewards, rewardAccount?.pointsBalance, pendingOrderPoints, estimatedRewardPoints)
+      : null),
+    [currentUser, estimatedRewardPoints, pendingOrderPoints, rewardAccount?.pointsBalance, storeRewards]
   );
 
   useEffect(() => {
@@ -10484,6 +10503,7 @@ export default function TiendaVirtualView({
           deliverySummary={deliverySummary}
           deliveryFeeAmount={deliveryFeeAmount}
           estimatedRewardPoints={estimatedRewardPoints}
+          goldReachReward={checkoutGoldReachReward}
           storeOperationStatus={storeOperationStatus}
           storeClosedMessage={storeClosedMessage}
           totalAmount={originalProductTotal}
@@ -10606,6 +10626,7 @@ export default function TiendaVirtualView({
         onOpenAuth={() => openAuthSheet('login', 'rewards')}
         goldProgram={goldProgram}
         pendingInvoices={goldPendingInvoices}
+        pendingOrders={pendingOrderPoints}
         onScanInvoice={() => setGoldScannerOpen(true)}
       />
 
@@ -10736,7 +10757,15 @@ export default function TiendaVirtualView({
         onShowBranches={() => { setCartCoverageNotice(null); openBranchSelector(); }}
         onClose={() => setCartCoverageNotice(null)}
       />}
-      {orderSuccessOpen && <OrderSuccessSheet retail={!isDashboard} onClose={dismissOrderSuccess} />}
+      {orderSuccessOpen && (
+        <OrderSuccessSheet
+          retail={!isDashboard}
+          pointsMessage={currentUser && rewardSettings?.enabled !== false && createdOrder?.canal === STORE_CHANNEL
+            ? describeOrderPlacedPoints({ points: createdOrder?.rewardPoints?.estimatedPoints, pickup: isPickupOrder(createdOrder) })
+            : ''}
+          onClose={dismissOrderSuccess}
+        />
+      )}
     </div>
     </RetailHomeContext.Provider>
   );
@@ -13964,13 +13993,14 @@ function FloatingOrderBubble({ order, elevated = false, onOpen }) {
   );
 }
 
-function OrderSuccessSheet({ onClose, retail = false }) {
+function OrderSuccessSheet({ onClose, retail = false, pointsMessage = '' }) {
   if (retail) return (
     <div className="store-sheet-overlay retail-screen-overlay">
       <section className="store-sheet retail-success-screen" role="dialog" aria-modal="true" aria-label="Pedido recibido">
         <div className="retail-success-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m5 12 4 4 10-10" /></svg></div>
         <h1>Recibimos tu pedido</h1>
         <p>Consultá su estado y los detalles de entrega.</p>
+        {pointsMessage ? <p className="retail-success-points">{pointsMessage}</p> : null}
         <button type="button" className="store-button" data-retail-back onClick={onClose}>Ver estado del pedido</button>
         <RetailHomeButton />
       </section>

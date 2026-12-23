@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { useOnlineStatus } from './useRetailNavigation';
 import { isRouteSanMartinEnabled } from '../../services/routeSanMartin';
 import { describeBoxContents } from '../../services/storeBoxSales';
+import { describeCheckoutPoints } from '../../services/storeRewardPending';
 
 export const RETAIL_CHECKOUT_STEPS = ['cart', 'delivery', 'address', 'schedule', 'payment', 'benefits', 'review'];
 
@@ -12,7 +13,7 @@ export default function RetailCheckout(props) {
     deliveryMode, savedAddresses, selectedSavedAddress, alternateDelivery, alternateLocating,
     notes, submitting, appliedCoupon, couponInput, couponMessage, discountBenefit,
     approximateTotalAmount, discountedProductTotal, totalAmount, deliveryQuote, deliverySummary,
-    deliveryFeeAmount, estimatedRewardPoints, storeClosedMessage, rewardSettings, selectedReward,
+    deliveryFeeAmount, estimatedRewardPoints, goldReachReward = null, storeClosedMessage, rewardSettings, selectedReward,
     firstOrderRewardEnabled, firstOrderProgress, selectedFirstOrderGift, welcomeCoupon,
     welcomeCouponStatus, welcomeCouponExpiryLabel, welcomeCouponActionBusy, defaultLocation,
     selectedBranch, onClose, onCustomerChange, onFulfillmentTypeChange, onRouteSlotChange,
@@ -28,6 +29,8 @@ export default function RetailCheckout(props) {
     canSubmitDelivery, storeClosed, rewardCartPreview, deliveryChoices, paymentChoices,
     showWelcomeCouponCard, welcomeCouponCanApply, welcomeCouponIsApplied } = model;
   const online = useOnlineStatus();
+  // Miembro Gold: an order's points are added once it leaves, never in the same order.
+  const goldPoints = describeCheckoutPoints({ points: estimatedRewardPoints, pickup: pickupFlow, reachedReward: goldReachReward });
   const content = useRef(null);
   const direction = useRef('forward');
   const previousStep = useRef(checkoutStep);
@@ -143,7 +146,7 @@ export default function RetailCheckout(props) {
               {step === 'benefits' && <>
                 <section className="retail-benefit"><h2>Cupón</h2><label className="retail-field">Código promocional<div className="retail-coupon-input"><input className="store-field" value={couponInput} onChange={(event) => onCouponInputChange(event.target.value)} autoCapitalize="characters" /><button type="button" className="store-button secondary" onClick={onApplyCoupon}>Aplicar</button></div></label>{couponMessage && <p role="status">{couponMessage}</p>}{appliedCoupon && <button type="button" className="retail-text-button" onClick={onRemoveCoupon}>Quitar {appliedCoupon.code}</button>}</section>
                 {showWelcomeCouponCard && <section className="retail-benefit"><h2>Cupón de bienvenida</h2><p>{welcomeCoupon.coupon.code} · Mínimo {money(welcomeCoupon.minimumPurchase)}{welcomeCouponExpiryLabel ? ` · ${welcomeCouponExpiryLabel}` : ''}</p>{welcomeCouponStatus === 'available' ? <button className="store-button secondary" type="button" onClick={onClaimWelcomeCoupon} disabled={welcomeCouponActionBusy}>{welcomeCouponActionBusy ? 'Activando...' : 'Canjear cupón'}</button> : welcomeCouponCanApply && !welcomeCouponIsApplied ? <button className="store-button secondary" type="button" onClick={() => onApplySpecificCoupon(welcomeCoupon.coupon)}>Aplicar cupón de bienvenida</button> : welcomeCouponIsApplied ? <p>Aplicado a tu pedido</p> : <p>Completá el monto mínimo para aplicarlo.</p>}</section>}
-                {rewardSettings?.enabled !== false && <section className="retail-benefit retail-gold-benefit"><Icon name="reward" /><h2>Miembro Gold</h2><p>{selectedReward ? `Premio elegido: ${selectedReward.rewardName}` : `${estimatedRewardPoints} puntos estimados en esta compra.`}</p><button type="button" className="store-button secondary" onClick={currentUser ? onOpenRewards : onOpenLogin}>{selectedReward ? 'Cambiar premio' : 'Ver recompensas'}</button>{selectedReward && <button type="button" className="retail-text-button" onClick={onClearSelectedReward}>Seguir acumulando</button>}</section>}
+                {rewardSettings?.enabled !== false && <section className="retail-benefit retail-gold-benefit"><Icon name="reward" /><h2>Miembro Gold</h2>{selectedReward ? <p>Premio elegido: {selectedReward.rewardName}</p> : currentUser && goldPoints.headline ? <><p className="retail-gold-points"><strong>{goldPoints.headline}</strong> {goldPoints.timing}</p>{goldPoints.reach && <p className="retail-gold-points retail-gold-reach">{goldPoints.reach}</p>}</> : <p>{estimatedRewardPoints} puntos estimados en esta compra.</p>}<button type="button" className="store-button secondary" onClick={currentUser ? onOpenRewards : onOpenLogin}>{selectedReward ? 'Cambiar premio' : 'Ver recompensas'}</button>{selectedReward && <button type="button" className="retail-text-button" onClick={onClearSelectedReward}>Seguir acumulando</button>}</section>}
                 {gifts}
                 <p className="retail-footnote">Se aplica el mejor beneficio disponible según las condiciones vigentes.</p>
               </>}

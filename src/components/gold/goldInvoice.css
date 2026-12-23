@@ -400,6 +400,11 @@
   color: #614916;
 }
 
+.gold-inv-pending li > strong {
+  flex: none;
+  white-space: nowrap;
+}
+
 .gold-inv-pending small,
 .gold-inv-movements small {
   display: block;

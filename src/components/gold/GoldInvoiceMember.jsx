@@ -10,6 +10,7 @@ import {
   sumHeldPoints,
   sumPendingPoints,
 } from '../../services/goldMembership';
+import { describePendingOrderTiming, sumPendingOrderPoints } from '../../services/storeRewardPending';
 import GoldCode128 from './GoldCode128';
 import { GoldIcon } from './GoldIcons';
 import './goldInvoice.css';
@@ -17,9 +18,9 @@ import './goldInvoice.css';
 // Miembro Gold sections for invoice points. StoreRewardsSheet renders them only
 // while the program is on; with it off, the Gold screen stays as it was.
 
-export function GoldInvoiceMemberPanel({ account, currentUser, pendingInvoices = [], onScanInvoice, onOpenHowItWorks }) {
+export function GoldInvoiceMemberPanel({ account, currentUser, pendingInvoices = [], pendingOrders = [], onScanInvoice, onOpenHowItWorks }) {
   const balance = Math.trunc(Number(account?.pointsBalance) || 0);
-  const pendingPoints = sumPendingPoints(pendingInvoices);
+  const pendingPoints = sumPendingPoints(pendingInvoices) + sumPendingOrderPoints(pendingOrders);
   const heldPoints = sumHeldPoints(account);
   const expiry = account?.goldExpiryNotice && account.goldExpiryNotice.at > Date.now() ? account.goldExpiryNotice : null;
   const code = String(currentUser?.codigo || '').trim();
@@ -162,30 +163,47 @@ function MovementDetail({ movement, onClose }) {
   );
 }
 
-export function GoldMovementsList({ transactions = [], pendingInvoices = [] }) {
+// Points not in the balance yet: in-store invoices and online orders that
+// have not left. Online order points are the store's estimate.
+export function GoldPendingPoints({ pendingInvoices = [], pendingOrders = [] }) {
+  if (pendingInvoices.length === 0 && pendingOrders.length === 0) return null;
+  const total = sumPendingPoints(pendingInvoices) + sumPendingOrderPoints(pendingOrders);
+  return (
+    <section className="gold-inv-pending" aria-labelledby="gold-inv-pending-title">
+      <h2 id="gold-inv-pending-title">Pendientes · {formatGoldPoints(total)}</h2>
+      <ul>
+        {pendingOrders.map((item) => (
+          <li key={`order-${item.orderKey || item.code}`}>
+            <span>
+              <strong>Pedido {item.code}</strong>
+              <small>{describePendingOrderTiming(item)}</small>
+            </span>
+            <strong>Unos {formatGoldPoints(item.points)}</strong>
+          </li>
+        ))}
+        {pendingInvoices.map((item) => (
+          <li key={item.id}>
+            <span>
+              <strong>{item.reference ? `Factura ${item.reference}` : 'Factura en tienda'}</strong>
+              <small>
+                {goldBranchTill(item.branchId, item.tillId)}
+                {item.status === 'review' ? ' · En revisión' : ' · Por escanear'}
+              </small>
+            </span>
+            <strong>{formatGoldPoints(item.points)}</strong>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function GoldMovementsList({ transactions = [], pendingInvoices = [], pendingOrders = [] }) {
   const [openId, setOpenId] = useState('');
   const selected = transactions.find((item) => item.id === openId) || null;
   return (
     <>
-      {pendingInvoices.length > 0 ? (
-        <section className="gold-inv-pending" aria-labelledby="gold-inv-pending-title">
-          <h2 id="gold-inv-pending-title">Pendientes · {formatGoldPoints(sumPendingPoints(pendingInvoices))}</h2>
-          <ul>
-            {pendingInvoices.map((item) => (
-              <li key={item.id}>
-                <span>
-                  <strong>{item.reference ? `Factura ${item.reference}` : 'Factura en tienda'}</strong>
-                  <small>
-                    {goldBranchTill(item.branchId, item.tillId)}
-                    {item.status === 'review' ? ' · En revisión' : ' · Por escanear'}
-                  </small>
-                </span>
-                <strong>{formatGoldPoints(item.points)}</strong>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <GoldPendingPoints pendingInvoices={pendingInvoices} pendingOrders={pendingOrders} />
       {transactions.length > 0 ? (
         <ul className="gold-inv-movements">
           {transactions.map((movement) => {
@@ -230,6 +248,10 @@ const faq = (qrValidityHours) => [
   [
     '¿Qué pasa si alguien más escanea mi QR?',
     'Si la factura es a Público en general, la suma la primera cuenta que la reclame. Para protegerla, dale tu código de cliente al cajero antes de pagar.',
+  ],
+  [
+    '¿Cuándo se suman los puntos de un pedido en línea?',
+    'Cuando el pedido sale a entrega, o cuando lo retirás, con su total final. Por eso no se usan en ese mismo pedido: los canjeás desde el próximo. Mientras tanto los ves en Pendientes.',
   ],
   [
     '¿Puedo escanear después?',

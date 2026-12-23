@@ -265,6 +265,51 @@ await test('Gold: historial, volver y premio agotado no canjeable', async () => 
   await page.locator('.sm-gold-rewards-grid').waitFor(); await page.getByRole('button', { name: 'Tienda', exact: true }).click();
   await title('Perfil');
 });
+await test('Gold: puntos en camino en pago, premios, Pendientes y confirmación', async () => {
+  const toBenefits = async (query) => {
+    await openFixture(query); await next(); await next(); await next();
+    await title('Método de pago'); await next(); await title('Tus beneficios');
+  };
+  const gold = () => page.locator('.retail-gold-benefit');
+  // Checkout: when the points get added, and the reward this purchase reaches.
+  await toBenefits('?balance=80');
+  assert.match(await gold().innerText(), /Unos 26 puntos con esta compra\.\s+Se suman cuando tu pedido salga a entrega y podés canjearlos desde tu próximo pedido\./);
+  assert.ok(await page.getByText('Con esta compra llegarías a Premio de prueba.', { exact: true }).isVisible());
+  await fit(); await shot('after-gold-pending-checkout-390');
+  await next(); await title('Revisá tu pedido');
+  await page.getByRole('button', { name: 'Confirmar pedido', exact: true }).click();
+  await title('Recibimos tu pedido');
+  assert.ok(await page.getByText('Cuando tu pedido salga, sumás unos 26 puntos Miembro Gold.', { exact: true }).isVisible());
+  // An order on the way already reaches it: not promised again for this purchase.
+  await toBenefits('?pending&balance=75');
+  assert.equal(await page.locator('.retail-gold-reach').count(), 0);
+  // Rewards: on the way, never redeemable before the points arrive.
+  await openFixture('?screen=profile&pending&balance=75'); await page.getByRole('button', { name: /Miembro Gold/ }).click();
+  const card = page.locator('.sm-gold-reward-card').filter({ hasText: 'Premio de prueba' });
+  assert.match(await card.innerText(), /En camino/);
+  assert.ok(await card.getByText('Lo podés canjear cuando salga tu pedido GR-014', { exact: true }).isVisible());
+  assert.equal(await card.getByRole('button', { name: 'Canjear' }).count(), 0);
+  assert.match(await page.locator('.gold-inv-chips').innerText(), /Pendientes\s+31 puntos/);
+  await page.getByRole('button', { name: 'Movimientos', exact: true }).click();
+  const pending = page.locator('.gold-inv-pending');
+  assert.match(await pending.innerText(), /Pendientes · 31 puntos[\s\S]*Pedido GR-014[\s\S]*Se suman cuando salga a entrega[\s\S]*Unos 31 puntos/);
+  await page.locator('.sm-gold-transactions-list').waitFor(); await fit(); await shot('after-gold-pending-history-390');
+  // Gold invoices on: orders and invoices share one Pendientes total.
+  await openFixture('?screen=profile&pending&balance=75&goldOn'); await page.getByRole('button', { name: /Miembro Gold/ }).click();
+  assert.match(await page.locator('.gold-inv-chips').innerText(), /Pendientes\s+49 puntos/);
+  await page.getByRole('button', { name: 'Movimientos', exact: true }).click();
+  assert.match(await page.locator('.gold-inv-pending').innerText(), /Pendientes · 49 puntos[\s\S]*Pedido GR-014[\s\S]*Factura 1203/);
+  // Nothing on the way: the screens stay as they were.
+  await openFixture('?screen=profile'); await page.getByRole('button', { name: /Miembro Gold/ }).click();
+  assert.equal(await page.locator('.is-on-the-way, .gold-inv-chips').count(), 0);
+  await page.getByRole('button', { name: 'Movimientos', exact: true }).click();
+  await page.locator('.sm-gold-transactions-list').waitFor();
+  assert.equal(await page.locator('.gold-inv-pending').count(), 0);
+  // Guests: no promise on the confirmation screen.
+  await openFixture('?screen=confirmation&guest');
+  await title('Recibimos tu pedido');
+  assert.equal(await page.locator('.retail-success-points').count(), 0);
+});
 await test('Historial navegador: atrás/adelante mantiene categoría, búsqueda, cantidad de producto y carrito', async () => {
   await page.goto(`${origin}/granada`); await page.locator('.retail-product').first().waitFor();
   await page.getByRole('button', { name: 'Categorías', exact: true }).click();

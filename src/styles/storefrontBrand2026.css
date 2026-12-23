@@ -932,6 +932,15 @@ html body .store-shell.storefront-public-v2.storefront-brand-v3 .sm-gold-reward-
   color: #ffffff;
 }
 
+html body .store-shell.storefront-public-v2.storefront-brand-v3 .sm-gold-reward-card.is-on-the-way .sm-gold-reward-state {
+  background: #f8f3e7;
+  color: #614916;
+}
+
+html body .store-shell.storefront-public-v2.storefront-brand-v3 .sm-gold-reward-copy .sm-gold-reward-pending {
+  color: var(--customer-gold);
+}
+
 html body .store-shell.storefront-public-v2.storefront-brand-v3 .sm-gold-reward-card.is-unlocked .sm-gold-reward-state {
   background: var(--customer-gold);
   color: #111111;
