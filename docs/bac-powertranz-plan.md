@@ -619,13 +619,33 @@ y yo corro las pruebas.
   | DS-01-0A | 6011111111111111 | Discover, sin 3D Secure | No las aceptamos: BAC habló de Visa, Mastercard y Amex |
   | JC-01-0A | 3528111111111108 | JCB, sin 3D Secure | Igual que Discover |
 
-  Amex solo si BAC confirma que su adquirente acepta SafeKey.
-  Los rechazos no están en esa lista. El plugin de BAC trae estos, sin confirmar
-  con Powertranz: 4012000000020121 (Visa, estatus N), 5100270000000098
-  (Mastercard, N), 5100270000000056 (desafío y después N), 5100270000000072
-  (estatus R), 5555666666662222 (estatus U), 4666666666662222 (3D Secure bien,
-  pero el banco rechaza: ISO 05) y 4111111111119999 (error del procesador, ISO
-  98).
+  BAC confirmó American Express con SafeKey (ver "Lo que ya confirmaron").
+  Si las Amex fallan en 3D Secure, se confirma con Powertranz que el adquirente
+  lo soporte, como pide su lista.
+
+  **Rechazos, de la lista oficial de Powertranz (27 de diciembre):**
+
+  | Caso | Tarjeta | Escenario | Lo que debe pasar en la tienda |
+  |---|---|---|---|
+  | V2-01-ND | 4012000000020121 | Sin desafío, estatus N | "Tu banco no confirmó la tarjeta" |
+  | M2-01-ND | 5100270000000098 | Sin desafío, estatus N | El mismo mensaje |
+  | M2-02-ND | 5100270000000056 | Con desafío, estatus N | El mismo mensaje |
+  | M2-02-RA | 5100270000000072 | Sin desafío, estatus R | El mismo mensaje |
+  | A2-01-ND | 341111000000029 | Amex sin desafío, estatus N | El mismo mensaje |
+  | M2-03-UD | 5555666666662222 | Sin desafío, estatus U | "Tu banco no pudo verificar la tarjeta en este momento" (U se bloquea antes de autorizar) |
+  | V2-02-AD | 4666666666662222 | Estatus A, ISO 05, CVV N | "Tu banco no aprobó el pago" |
+  | M2-04-AD | 5111111111113333 | Estatus A, ISO 05 | El mismo mensaje |
+  | V2-03-AD | 4111111111119999 | Estatus A, ISO 98 | El mismo mensaje |
+  | V2-04-YD | 4111111111110000 | Con desafío, estatus Y, ISO 91 | El mismo mensaje |
+  | M2-05-YD | 5111111111110000 | Con desafío, estatus Y, ISO 91 | El mismo mensaje |
+  | DS-01-0D | 6011111111111152 | Discover sin 3D Secure | No la aceptamos |
+  | JC-01-0D | 3528111111111157 | JCB sin 3D Secure | No la aceptamos |
+
+  Un rechazo del banco al autorizar (cualquier código que no sea 00) queda
+  "Tarjeta rechazada" y guarda el código ISO para la evidencia. Las tarjetas sin
+  3D Secure de la lista de aprobadas (VI-01-0A, MC-01-0A, AX-01-0A, Discover y
+  JCB) Powertranz las aprobaría, pero la tienda las frena antes de autorizar,
+  como se decidió.
 - **CSP:** se revisa si el desafío de 3D Secure lleva el recuadro a otro
   dominio: se vería como un aviso de `frame-src`, y ese dominio se agregaría.
 - **Evidencia:** una tabla con cada transacción para Powertranz, que la revisa en
