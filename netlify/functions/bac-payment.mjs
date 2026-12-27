@@ -96,7 +96,8 @@ export const handler = async (event) => {
 
     const config = getBacConfig();
     if (action === 'start') {
-      return jsonResponse(200, await startBacPayment({ database, config, uid, orderKey }), headers);
+      // saveCard only counts in the lab, against staging (canProbeCardToken).
+      return jsonResponse(200, await startBacPayment({ database, config, uid, orderKey, saveCard: body.saveCard === true }), headers);
     }
     if (action === 'refund') {
       await requireAdmin(database, uid);

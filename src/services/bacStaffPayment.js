@@ -146,6 +146,21 @@ export const bacStaffPaymentView = (payment, order = {}, { now = Date.now(), isA
   return { ...view, notice, actions, auto, readiness };
 };
 
+// Laboratorio: the saved-card check (docs/bac-powertranz-plan.md, "Billetera").
+// Says whether Powertranz sent back a token for the card; the token itself is
+// never stored, only yes or no.
+export const bacTokenProbeText = (payment) => {
+  const probe = payment?.tokenProbe;
+  if (!probe || probe.requested !== true) return '';
+  const label = 'Laboratorio · tarjeta guardada: ';
+  if (typeof probe.returned !== 'boolean') return `${label}se le pidió el token a Powertranz; falta su respuesta.`;
+  if (!probe.returned) return `${label}Powertranz no devolvió el token.`;
+  const where = [probe.inPayment && 'en la respuesta del pago', probe.inPagePost && 'en el aviso de su página'].filter(Boolean).join(' y ');
+  const yesNo = (value) => (value ? 'sí' : 'no');
+  return `${label}Powertranz devolvió el token${where ? ` ${where}` : ''} (no se guardó). `
+    + `Con marca: ${yesNo(probe.withBrand)}, últimos 4: ${yesNo(probe.withLast4)}, vencimiento: ${yesNo(probe.withExpiry)}.`;
+};
+
 // The brake: a weighed total above the reserve is not saved.
 export const bacTotalBrakeMessage = (payment, total) => {
   if (payment === undefined) return 'Cargando el pago con tarjeta. Intentá de nuevo en unos segundos.';

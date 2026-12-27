@@ -9,6 +9,11 @@
 .bac-summary p { margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: var(--retail-muted, #586875); }
 .bac-frame { display: block; width: 100%; height: 62vh; min-height: 520px; border: 1px solid var(--retail-line, #e1e6e9); border-radius: 9px; background: #fff; }
 .bac-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--retail-muted, #586875); }
+.bac-save-card { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px dashed #c9b37a; border-radius: 9px; background: #fbf8f0; cursor: pointer; }
+.bac-save-card input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--retail-blue, #0046c7); }
+.bac-save-card span { display: grid; gap: 3px; }
+.bac-save-card strong { font-size: 14px; color: var(--retail-ink, #142c3c); }
+.bac-save-card small { font-size: 12px; line-height: 1.4; color: #6b5620; }
 .bac-actions { display: grid; gap: 10px; }
 .bac-result { display: grid; justify-items: center; gap: 12px; padding: 24px 0; text-align: center; }
 .bac-result h1 { margin: 0; font-size: 22px; line-height: 1.2; }

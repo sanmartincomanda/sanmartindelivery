@@ -14,6 +14,7 @@ import {
   switchBacPaymentMethod,
 } from '../../services/bacPayments';
 import { bacHostedFrameForm } from '../../services/bacHostedPage';
+import { IS_LAB } from '../../services/labEnvironment';
 import './bacCardPayment.css';
 
 // The card payment of a BAC order (see src/services/bacPaymentCore.js): the
@@ -60,7 +61,9 @@ function Mark({ tone }) {
 }
 
 // mode 'pay' opens the bank's page; mode 'switch' goes straight to the methods.
-export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose, onFinished, Back, money }) {
+// tokenProbe: the laboratorio's saved-card check, "Guardar esta tarjeta". The
+// server only acts on it in the lab, against staging; nothing is saved yet.
+export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose, onFinished, Back, money, tokenProbe = IS_LAB }) {
   const orderKey = String(order?.firebaseKey || '').trim();
   const [phase, setPhase] = useState(mode === 'switch' ? 'switch' : 'starting');
   const [hostedForm, setHostedForm] = useState(null);
@@ -71,6 +74,8 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
   const [method, setMethod] = useState('');
   const [busy, setBusy] = useState(false);
   const [closedByTime, setClosedByTime] = useState(true);
+  const [saveCard, setSaveCard] = useState(false);
+  const saveCardRef = useRef(false);
   const attempt = useRef(0);
   const formRef = useRef(null);
   const submittedFrame = useRef('');
@@ -104,7 +109,7 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
     setHostedForm(null);
     setErrorText('');
     try {
-      const result = await startBacCardPayment(orderKey);
+      const result = await startBacCardPayment(orderKey, { saveCard: tokenProbe && saveCardRef.current });
       if (current !== attempt.current) return;
       setReserved(Number(result.reservedAmount || 0));
       const form = bacHostedFrameForm({ orderKey, redirectData: result.redirectData, frameTicket: result.frameTicket }, BAC_FRAME_URL);
@@ -137,7 +142,7 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
       setErrorText(limitText || 'No pudimos abrir la página de pago. Revisa tu conexión e intenta de nuevo.');
       setPhase(limitText ? 'limit' : 'error');
     }
-  }, [applyStatus, orderKey]);
+  }, [applyStatus, orderKey, tokenProbe]);
 
   useEffect(() => {
     if (mode === 'pay') start();
@@ -218,6 +223,24 @@ export function BacCardSheet({ order, mode = 'pay', switchChoices = [], onClose,
                 <div><span>Reserva en tu tarjeta</span><strong>{money(reserved)}</strong></div>
                 <p>Te cobraremos solo el total final de tu pedido. Lo que no se use se libera según los tiempos de tu banco.</p>
               </div>
+              {tokenProbe && (
+                <label className="bac-save-card">
+                  <input
+                    type="checkbox"
+                    checked={saveCard}
+                    onChange={(event) => {
+                      saveCardRef.current = event.target.checked;
+                      setSaveCard(event.target.checked);
+                      // The request to Powertranz changes: open the page again.
+                      start();
+                    }}
+                  />
+                  <span>
+                    <strong>Guardar esta tarjeta para mis próximas compras</strong>
+                    <small>Laboratorio: le pedimos a Powertranz que la guarde. Todavía no guardamos nada; Comanda muestra si devolvió el token.</small>
+                  </span>
+                </label>
+              )}
               <iframe
                 key={hostedForm?.frame}
                 name={hostedForm?.frame}

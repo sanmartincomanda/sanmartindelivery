@@ -673,6 +673,9 @@ try {
         const payment = await value(`storePayments/bac/${key}`);
         assert.equal(payment.reservedAmount, RESERVE);
         assert.equal(fake.calls.find((call) => call.path === '/spi/auth')?.body?.TotalAmount, RESERVE, 'the bank is asked for the reserve');
+        // The saved-card check is only in the laboratorio: no box, no Tokenize.
+        assert.equal(await bacSheet(page).getByRole('checkbox').count(), 0, 'no "Guardar esta tarjeta" outside the lab');
+        assert.equal(fake.calls.find((call) => call.path === '/spi/auth')?.body?.Tokenize, undefined, 'no Tokenize outside the lab');
         await bacSheet(page).getByText(moneyText(RESERVE)).first().waitFor();
         await expectText(bacSheet(page), 'Tienes hasta las');
         // The card is typed on the bank's page, on its own origin: the store cannot read it.

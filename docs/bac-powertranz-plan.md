@@ -13,8 +13,9 @@ Pasos 2 y 3 hechos: la página alojada existe (`PTZ/SanMartin` / `sanmartin1`) y
 laboratorio está armado en `bac-lab`. El paso 7 está frenado: en staging, 3D
 Secure 2 falla con el error 540 del lado de Powertranz (ver paso 7). El correo a
 Powertranz salió el 22 de diciembre y esperamos respuesta.
-La Billetera (tarjetas guardadas) está diseñada, sin código: ver "Después:
-Billetera".
+La Billetera (tarjetas guardadas) está diseñada, sin código. En el laboratorio hay
+una prueba corta para saber si Powertranz devuelve el token: ver "Después:
+Billetera" › "Primera prueba en el laboratorio".
 Todo lo que se construya nace apagado.
 
 ## Cómo va a funcionar
@@ -787,6 +788,40 @@ del correo del 22 de diciembre):
 4. Qué datos devuelven para mostrar la tarjeta (marca, últimos 4, vencimiento) y
    si se puede borrar un token.
 5. Si las pruebas de tokens son parte de su certificación.
+
+**Primera prueba en el laboratorio (hecha, falta correrla en staging)**
+Para no esperar la respuesta del correo: averiguar en staging si Powertranz
+devuelve el token cuando se lo pedimos, sin guardar nada todavía.
+- Solo en el laboratorio y contra staging (`canProbeCardToken`: despliegue que no
+  es producción y `BAC_PTZ_ENV` staging). En la tienda real no aparece la casilla
+  y el servidor ignora el pedido aunque llegue.
+- La hoja de pago muestra "Guardar esta tarjeta para mis próximas compras",
+  desmarcada. Al marcarla, la página del banco se abre de nuevo y la reserva va
+  con `Tokenize: true`. 3D Secure sigue igual. "Intentar de nuevo" conserva lo
+  elegido; al desmarcarla vuelve el pedido de siempre.
+- El servidor anota en el pago solo sí o no: si volvió un token, si vino en la
+  respuesta del pago o en el aviso de la página, si era un PanToken, y si trajo
+  marca, últimos 4 y vencimiento (`tokenProbe`). El token, el número enmascarado
+  y el vencimiento no se guardan, no se registran y no llegan al navegador.
+- Comanda lo muestra en el pago: "Laboratorio · tarjeta guardada: Powertranz
+  devolvió el token en la respuesta del pago (no se guardó). Con marca: sí,
+  últimos 4: sí, vencimiento: sí." o "Powertranz no devolvió el token."
+- En el laboratorio los límites de intentos suben a 10 por pedido y 80 por
+  cliente al día, para las pruebas del paso 7 con muchas tarjetas. La tienda real
+  sigue con 5 y 8.
+- Pruebas: `test:bac-payments` (escenario del laboratorio: fuera del laboratorio
+  no hay Tokenize; con la casilla sí; token devuelto, sin token y rechazo por 3D
+  Secure; nada del token queda guardado), `test:bac-token-ui` (la casilla en
+  teléfono y computadora, con un servicio simulado) y `test:bac-tienda` (en la
+  tienda real no hay casilla ni Tokenize). Mutaciones: sin el candado del
+  laboratorio, contra producción, guardando el token, sin Tokenize, con los
+  límites del laboratorio en la tienda real, contando el SpiToken como token, con
+  la casilla fuera del laboratorio, olvidando la casilla al reintentar o sin
+  mandarla: las nueve hacen fallar alguna prueba.
+- Cómo se corre: en el laboratorio, un pedido con tarjeta, marcar la casilla,
+  pagar con una tarjeta aprobada (por ejemplo V2-01-YA 4012000000020071) y leer
+  el pago en Comanda. Si devuelve el token, se sigue con la Billetera completa.
+  Si no, se espera la respuesta de Powertranz a la pregunta 3.
 
 **Cómo funcionaría**
 - **Guardar:** al pagar con una tarjeta nueva, el cliente marca "Guardar esta

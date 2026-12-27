@@ -9,6 +9,11 @@
 //   'hang'     do the operation but answer after the client gave up
 //   'error500' answer HTTP 500 without doing anything
 //   'mismatch' (spi/payment only) approve a different amount
+//   'notoken'  (spi/payment only) approve without a card token, even if asked
+//
+// A reserve asked with Tokenize gets a PanToken on its approved spi/payment
+// answer (as public Powertranz integrations show it; not confirmed for our
+// account), with the card's MaskedPan and CardExpiration.
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -104,6 +109,7 @@ export const startFakePowertranz = async ({
           id: body.TransactionIdentifier, orderId: body.OrderIdentifier, amount: Number(body.TotalAmount),
           currency: body.CurrencyCode, state: 'pending', captured: 0, refunded: 0, token, paymentCalls: 0,
           responseUrl: body.ExtendedData.MerchantResponseUrl, threeDsProblems: threeDsProblems(body),
+          tokenize: body.Tokenize === true,
         });
         tokens.set(token, body.TransactionIdentifier);
         return reply(res, 200, {
@@ -126,12 +132,20 @@ export const startFakePowertranz = async ({
           return reply(res, 200, declined(transaction, 'Do not honour'), delay);
         }
         transaction.state = 'authorized';
+        const cardToken = transaction.tokenize && mode !== 'notoken'
+          ? { PanToken: `ptok_${crypto.randomBytes(10).toString('hex')}`, MaskedPan: '401200******0071', CardExpiration: '2812' }
+          : {};
+        const extras = mode === 'notoken'
+          ? Object.fromEntries(Object.entries(paymentExtras).filter(([key]) => !/token/i.test(key)))
+          : paymentExtras;
+        transaction.cardToken = cardToken.PanToken || '';
         return reply(res, 200, {
           TransactionType: 1, Approved: true, AuthorizationCode: '123456', TransactionIdentifier: transaction.id,
           TotalAmount: mode === 'mismatch' ? transaction.amount + 1 : transaction.amount, CurrencyCode: transaction.currency,
           RRN: '000000000001', CardBrand: 'Visa', IsoResponseCode: '00', ResponseMessage: 'Transaction is approved',
           OrderIdentifier: transaction.orderId, RiskManagement: { ThreeDSecure: { AuthenticationStatus: 'Y', Eci: '05' } },
-          ...paymentExtras,
+          ...extras,
+          ...cardToken,
         }, delay);
       }
 

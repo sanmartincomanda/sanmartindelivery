@@ -7,7 +7,7 @@ import { onValue, ref } from 'firebase/database';
 import { database } from '../firebase';
 import { isBacOnlinePayment } from '../services/bacPaymentCore';
 import { bacStaffAction } from '../services/bacPayments';
-import { bacStaffPaymentView, formatBacMoney } from '../services/bacStaffPayment';
+import { bacStaffPaymentView, bacTokenProbeText, formatBacMoney } from '../services/bacStaffPayment';
 import './BacStaffPayment.css';
 
 const TAG_CLASS = { info: 'lp-tag--blue', ok: 'lp-tag--ok', warn: 'lp-tag--warn', danger: 'lp-tag--danger' };
@@ -117,6 +117,7 @@ export function BacPaymentPanel({ pedido, payment, isAdmin = false }) {
   };
 
   const lookup = payment?.lastLookup;
+  const tokenProbeText = bacTokenProbeText(payment);
   return (
     <section className="lp-bac" data-tone={view.tone} aria-label="Pago con tarjeta en línea BAC">
       <div className="lp-bac__head">
@@ -128,6 +129,7 @@ export function BacPaymentPanel({ pedido, payment, isAdmin = false }) {
       {lookup && view.actions.some((action) => action.id === 'verify') && (
         <p className="lp-bac__lookup">Última consulta: {describeResult({ lookup })}</p>
       )}
+      {tokenProbeText && <p className="lp-bac__lookup">{tokenProbeText}</p>}
       {view.actions.length > 0 && !form && (
         <div className="lp-bac__actions">
           {view.actions.map((action) => (

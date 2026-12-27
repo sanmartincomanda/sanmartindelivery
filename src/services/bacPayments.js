@@ -56,7 +56,9 @@ export const fetchBacAvailability = async () => {
   }
 };
 
-export const startBacCardPayment = (orderKey) => request('start', { orderKey });
+// saveCard: laboratorio only (the server ignores it elsewhere), see BacCardSheet.
+export const startBacCardPayment = (orderKey, { saveCard = false } = {}) =>
+  request('start', { orderKey, ...(saveCard ? { saveCard: true } : {}) });
 export const readBacPaymentStatus = (orderKey) => request('status', { orderKey });
 export const switchBacPaymentMethod = (orderKey, method) => request('switch_method', { orderKey, method });
 

@@ -71,6 +71,13 @@ export const BAC_DEFAULTS = Object.freeze({
   maxCaptureAttempts: 3,
 });
 
+// Laboratorio: the step 7 checks use one card per order, more than 8 a day for
+// the same test customer. Only the lab (staging) gets these limits.
+export const BAC_LAB_LIMITS = Object.freeze({ maxStartsPerOrder: 10, maxStartsPerCustomerPerDay: 80 });
+const attemptLimitsFor = (config = {}, settings = BAC_DEFAULTS) => (config.lab === true && config.environment === 'staging'
+  ? BAC_LAB_LIMITS
+  : { maxStartsPerOrder: settings.maxStartsPerOrder, maxStartsPerCustomerPerDay: settings.maxStartsPerCustomerPerDay });
+
 const POWERTRANZ_BASE = {
   staging: 'https://staging.ptranz.com/api',
   production: 'https://gateway.ptranz.com/api',
@@ -220,6 +227,7 @@ export const getBacConfig = (env = process.env, deploy = currentDeploy()) => {
 
   const config = {
     environment,
+    lab,
     baseUrl,
     powerTranzId: String(env.BAC_PTZ_ID || '').trim(),
     powerTranzPassword: String(env.BAC_PTZ_PASSWORD || '').trim(),
@@ -611,6 +619,54 @@ export const staffPaymentView = (payment = {}) => ({
   pendingOperation: payment.pendingOperation || '',
   attention: payment.attention || null,
   lastError: payment.lastError || null,
+  tokenProbe: payment.tokenProbe || null,
+});
+
+// ---------------------------------------------------------------------------
+// Laboratorio: saved cards, first check (docs/bac-powertranz-plan.md, "Después:
+// Billetera"). Only in the lab, against staging, and only when the customer
+// ticks "Guardar esta tarjeta": the reserve asks Powertranz to tokenize the card
+// (Tokenize) and the payment notes whether a token came back. The token itself
+// is never stored, logged or sent to the browser: only yes or no, and whether
+// the brand, the last 4 digits and the expiry came with it.
+
+export const canProbeCardToken = (config = {}) => config.lab === true && config.environment === 'staging';
+
+const CARD_TOKEN_KEY = /token/i;
+const isCardTokenKey = (key) => CARD_TOKEN_KEY.test(key) && !/^spitoken$/i.test(key);
+const presentValue = (value) => (typeof value === 'string' ? value.trim().length > 0 : typeof value === 'number');
+
+// What a Powertranz answer brings for a saved card, as booleans. Looks at its
+// top level and one level down (Source, RiskManagement, ...).
+export const cardTokenFieldsOf = (response = {}) => {
+  const seen = { token: false, panToken: false, last4: false, expiry: false, brand: false };
+  const visit = (object, depth) => {
+    if (!object || typeof object !== 'object' || Array.isArray(object)) return;
+    for (const [key, value] of Object.entries(object).slice(0, 80)) {
+      if (value && typeof value === 'object' && depth < 1) visit(value, depth + 1);
+      if (!presentValue(value)) continue;
+      if (isCardTokenKey(key)) {
+        seen.token = true;
+        if (/^pantoken$/i.test(key)) seen.panToken = true;
+      }
+      if (/maskedpan|cardsuffix|last4|lastfour/i.test(key)) seen.last4 = true;
+      if (/expir/i.test(key)) seen.expiry = true;
+      if (/^cardbrand$|^cardtype$/i.test(key)) seen.brand = true;
+    }
+  };
+  visit(response, 0);
+  return seen;
+};
+
+const tokenProbeResult = (requested, fromPayment = {}, fromPage = {}) => ({
+  ...requested,
+  returned: fromPayment.token === true || fromPage.token === true,
+  inPayment: fromPayment.token === true,
+  inPagePost: fromPage.token === true,
+  tokenAsPan: fromPayment.panToken === true || fromPage.panToken === true,
+  withLast4: fromPayment.last4 === true || fromPage.last4 === true,
+  withExpiry: fromPayment.expiry === true || fromPage.expiry === true,
+  withBrand: fromPayment.brand === true || fromPage.brand === true,
 });
 
 // ---------------------------------------------------------------------------
@@ -644,7 +700,7 @@ const emailFor3ds = (value) => {
 
 // - address: line, city and country go together or not at all. We have no
 //   billing address (a delivery or pickup address is not one), so none is sent.
-const buildAuthRequest = ({ config, transactionId, orderKey, amount, order, email }) => {
+const buildAuthRequest = ({ config, transactionId, orderKey, amount, order, email, tokenize = false }) => {
   const name = splitName(order.cliente);
   const emailAddress = emailFor3ds(email);
   const phoneNumber = phoneFor3ds(order.telefono);
@@ -653,6 +709,7 @@ const buildAuthRequest = ({ config, transactionId, orderKey, amount, order, emai
     TotalAmount: amount,
     CurrencyCode: config.currency,
     ThreeDSecure: true,
+    ...(tokenize && canProbeCardToken(config) ? { Tokenize: true } : {}),
     OrderIdentifier: orderKey,
     AddressMatch: false,
     BillingAddress: {
@@ -669,7 +726,7 @@ const buildAuthRequest = ({ config, transactionId, orderKey, amount, order, emai
   };
 };
 
-export const startBacPayment = async ({ database, config, uid, orderKey, now = Date.now(), fetchImpl }) => {
+export const startBacPayment = async ({ database, config, uid, orderKey, saveCard = false, now = Date.now(), fetchImpl }) => {
   if (!isSafeKey(orderKey)) fail('Pedido no valido.', 400, 'INVALID_ORDER');
   const settings = await readBacSettings(database);
   if (!isAvailableFor(settings, uid)) fail('El pago con tarjeta BAC no esta disponible.', 403, 'BAC_DISABLED');
@@ -697,19 +754,21 @@ export const startBacPayment = async ({ database, config, uid, orderKey, now = D
     if (existing && !RESTARTABLE.has(existing.status)) {
       fail('Este pedido ya tiene un pago con tarjeta en curso.', 409, 'PAYMENT_EXISTS');
     }
+    const limits = attemptLimitsFor(config, settings);
     const starts = Number(existing?.starts || 0);
-    if (starts >= settings.maxStartsPerOrder) fail('Llegaste al limite de intentos con tarjeta para este pedido.', 429, 'TOO_MANY_ATTEMPTS');
+    if (starts >= limits.maxStartsPerOrder) fail('Llegaste al limite de intentos con tarjeta para este pedido.', 429, 'TOO_MANY_ATTEMPTS');
     // Attempts per customer and day, across orders (see header). The count
     // keeps only today's date, so it never grows.
     const day = bacManaguaDate(now);
     const counted = await database.ref(`${BAC_PATHS.limits}/${uid}`).transaction((current) => {
       const used = current?.day === day ? Number(current.starts || 0) : 0;
-      if (used >= settings.maxStartsPerCustomerPerDay) return undefined;
+      if (used >= limits.maxStartsPerCustomerPerDay) return undefined;
       return { day, starts: used + 1 };
     });
     if (!counted.committed) fail('Llegaste al limite de intentos con tarjeta por hoy.', 429, 'TOO_MANY_ATTEMPTS_TODAY');
 
     const transactionId = crypto.randomUUID();
+    const tokenize = saveCard === true && canProbeCardToken(config);
     const email = String((await database.ref(`${BAC_PATHS.storeUsers}/${uid}/email`).get()).val() || '').trim();
     await paymentRef(database, orderKey).update({
       provider: 'bac',
@@ -728,12 +787,13 @@ export const startBacPayment = async ({ database, config, uid, orderKey, now = D
       spiTokenHash: null,
       declineReason: null,
       lastError: null,
+      tokenProbe: tokenize ? { requested: true, at: now } : null,
     });
 
     let result;
     try {
       result = await powertranzRequest(config, '/spi/auth', {
-        body: buildAuthRequest({ config, transactionId, orderKey, amount: reserve.reservedAmount, order, email }),
+        body: buildAuthRequest({ config, transactionId, orderKey, amount: reserve.reservedAmount, order, email, tokenize }),
         fetchImpl,
       });
     } catch (error) {
@@ -832,6 +892,7 @@ export const parseResponsePost = (fields = {}) => {
     responseMessage: ptzMessage(response),
     threeDs: readThreeDs(response),
     detail: responseDetailOf(response),
+    cardToken: cardTokenFieldsOf(response),
   };
 };
 
@@ -883,9 +944,11 @@ export const completeBacPayment = async ({ database, config, fields, now = Date.
     { updatedAt: now, threeDs: post.threeDs, bankResponse }, (current) => current.transactionId === post.transactionId);
   if (!owned) return { ...base, outcome: 'stale' };
 
+  const probeRequested = payment.tokenProbe?.requested === true ? payment.tokenProbe : null;
   if (!decision.proceed) {
     await paymentRef(database, post.orderKey).update({
       status: BAC_STATUS.DECLINED, declineReason: decision.reason, spiTokenHash: null, updatedAt: now,
+      ...(probeRequested ? { tokenProbe: tokenProbeResult(probeRequested, {}, post.cardToken) } : {}),
     });
     await logEvent(database, post.orderKey, 'declined', 'powertranz', { reason: decision.reason, ...bankResponse }, now);
     console.info('bac-payment-response: declined', JSON.stringify({ orderKey: post.orderKey, reason: decision.reason, ...bankResponse }));
@@ -925,6 +988,7 @@ export const completeBacPayment = async ({ database, config, fields, now = Date.
     await paymentRef(database, post.orderKey).update({
       status: BAC_STATUS.DECLINED, declineReason: 'ISSUER_DECLINED', spiTokenHash: null, updatedAt: now,
       lastError: { code: summary.isoResponseCode, message: summary.responseMessage, at: now },
+      ...(probeRequested ? { tokenProbe: tokenProbeResult(probeRequested, cardTokenFieldsOf(data), post.cardToken) } : {}),
     });
     await logEvent(database, post.orderKey, 'declined', 'powertranz', { code: summary.isoResponseCode }, now);
     return { ...base, outcome: 'declined', reason: 'ISSUER_DECLINED' };
@@ -943,6 +1007,7 @@ export const completeBacPayment = async ({ database, config, fields, now = Date.
     declineReason: null,
     attention: null,
     updatedAt: now,
+    ...(probeRequested ? { tokenProbe: tokenProbeResult(probeRequested, cardTokenFieldsOf(data), post.cardToken) } : {}),
   });
   await logEvent(database, post.orderKey, 'authorized', 'powertranz', { amount: payment.reservedAmount }, now);
   try {

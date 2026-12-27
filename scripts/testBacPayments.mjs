@@ -922,6 +922,76 @@ try {
     await refusedWith('JSON', await frameHandler({ httpMethod: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-dest': 'iframe' }, body: JSON.stringify(good) }), 400);
   });
 
+  await test('laboratorio: tarjeta guardada (solo se anota si Powertranz devolvió el token) y límites de intentos', async () => {
+    const { bacTokenProbeText } = await import('../src/services/bacStaffPayment.js');
+    const lastAuth = () => fake.calls.filter((entry) => entry.path === '/spi/auth').at(-1).body;
+    const labConfig = { ...bac.getBacConfig(), lab: true };
+    const labStart = (key, saveCard, uid = 'cust-a') => bac.startBacPayment({ database: adminDb, config: labConfig, uid, orderKey: key, saveCard });
+    assert.equal(bac.canProbeCardToken(labConfig), true);
+    assert.equal(bac.canProbeCardToken(bac.getBacConfig()), false, 'outside the lab');
+    assert.equal(bac.canProbeCardToken({ lab: true, environment: 'production' }), false, 'never against production');
+
+    // Outside the lab the box does nothing: no Tokenize, nothing noted.
+    let key = await newOrder('cust-a');
+    assert.equal((await call('cust-a', { action: 'start', orderKey: key, saveCard: true })).status, 200);
+    assert.equal(lastAuth().Tokenize, undefined);
+    assert.equal((await paymentOf(key)).tokenProbe ?? null, null);
+
+    // Lab without the box: the same request as always.
+    key = await newOrder('cust-a');
+    await labStart(key, false);
+    assert.equal(lastAuth().Tokenize, undefined);
+    assert.equal((await paymentOf(key)).tokenProbe ?? null, null);
+
+    // Lab with the box: Tokenize goes, the answer is noted as yes or no.
+    key = await newOrder('cust-a');
+    await labStart(key, true);
+    assert.equal(lastAuth().Tokenize, true);
+    assert.equal(lastAuth().ThreeDSecure, true, '3D Secure stays on');
+    assert.equal((await paymentOf(key)).tokenProbe.requested, true);
+    assert.match(bacTokenProbeText(await paymentOf(key)), /falta su respuesta/);
+    assert.match((await hpp(key)).body, /Tarjeta autorizada/);
+    let stored = await paymentOf(key);
+    assert.equal(stored.status, 'authorized');
+    assert.deepEqual({ ...stored.tokenProbe, at: 0 }, {
+      requested: true, at: 0, returned: true, inPayment: true, inPagePost: false, tokenAsPan: true,
+      withLast4: true, withExpiry: true, withBrand: true,
+    });
+    const token = (await fakeTx(key)).cardToken;
+    assert.match(token, /^ptok_/);
+    const dump = JSON.stringify(stored);
+    for (const secret of [token, 'ptok_', '401200', 'PanToken', 'MaskedPan', '2812']) assert.ok(!dump.includes(secret), `kept ${secret}`);
+    assert.equal(bacTokenProbeText(stored),
+      'Laboratorio · tarjeta guardada: Powertranz devolvió el token en la respuesta del pago (no se guardó). Con marca: sí, últimos 4: sí, vencimiento: sí.');
+    const view = await call('cust-a', { action: 'status', orderKey: key });
+    assert.ok(!JSON.stringify(view.body).includes(token), 'the token never reaches the browser');
+
+    // Approved without a token: noted as no.
+    key = await newOrder('cust-a');
+    await labStart(key, true);
+    fake.once('spi/payment', 'notoken');
+    assert.match((await hpp(key)).body, /Tarjeta autorizada/);
+    stored = await paymentOf(key);
+    assert.equal(stored.tokenProbe.returned, false);
+    assert.equal(bacTokenProbeText(stored), 'Laboratorio · tarjeta guardada: Powertranz no devolvió el token.');
+
+    // Declined by 3D Secure: no token, no reserve.
+    key = await newOrder('cust-a');
+    await labStart(key, true);
+    await hpp(key, { status: 'N' });
+    stored = await paymentOf(key);
+    assert.equal(stored.status, 'declined');
+    assert.equal(stored.tokenProbe.returned, false);
+
+    // Lab limits: more than 8 starts a day and 5 per order, for the card checks.
+    for (let index = 0; index < 9; index += 1) await labStart(await newOrder('cust-b'), false, 'cust-b');
+    key = await newOrder('cust-c');
+    for (let index = 0; index < 6; index += 1) await labStart(key, false, 'cust-c');
+    assert.equal((await paymentOf(key)).starts, 6);
+    // The real store keeps 8 a day (the limits scenario above) and 5 per order.
+    assert.deepEqual(bac.BAC_LAB_LIMITS, { maxStartsPerOrder: 10, maxStartsPerCustomerPerDay: 80 });
+  });
+
   await test('no card data, password or SPI token is ever stored', async () => {
     const dump = JSON.stringify((await adminDb.ref().get()).val());
     assert.ok(dump.includes('"cardBrand":"Visa"'), 'approvals happened');
@@ -929,6 +999,7 @@ try {
     assert.ok(!/spi_[0-9a-f]{24}/.test(dump));
     for (const value of Object.values(BANK_EXTRAS)) assert.ok(!dump.includes(value), value);
     assert.ok(!/"(PanToken|MaskedPan|CardholderName|Cavv)"/i.test(dump));
+    assert.ok(!dump.includes('ptok_'), 'no saved-card token');
   });
 
   console.log(`BAC payments (emulator + simulated Powertranz, ${rulesFile}): ${checks} scenarios passed.`);
