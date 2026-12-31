@@ -29,6 +29,7 @@ import {
   subscribeStoreBranches,
 } from '../services/storeBranches';
 import StoreOperationHoursEditor from './StoreOperationHoursEditor';
+import SicarPriceSyncNotice from './SicarPriceSyncNotice';
 import { NINDIRI_SHARED_PRICE_BRANCH_ID } from '../services/storePricing';
 
 const money = (value) => `C$ ${Number(value || 0).toFixed(2)}`;
@@ -367,6 +368,7 @@ export default function BranchStoreAdminView({ branchId, branchName, username = 
         <div className="branch-admin__stat"><small>{sharesGranadaPrices ? 'Precios compartidos' : 'Precios propios'}</small><strong>{sharesGranadaPrices ? scopedProducts.length : customPriceCount}</strong></div>
       </section>
 
+      {['granada', NINDIRI_SHARED_PRICE_BRANCH_ID].includes(branchId) && <SicarPriceSyncNotice />}
       {message && <div className="branch-admin__message">{message}</div>}
       <section className="branch-admin__hours">
         <StoreOperationHoursEditor

@@ -8,6 +8,7 @@ import { createOrderArchiveManager } from './orderArchiveManager.mjs';
 import { createSicarQuoteSyncManager } from './sicarQuoteSync.mjs';
 import { createStoreRewardsSyncManager } from './storeRewardsSync.mjs';
 import { createStoreWelcomeCouponSyncManager } from './storeWelcomeCouponSync.mjs';
+import { createSicarPriceSyncManager } from './sicarPriceSync.mjs';
 import { createGoldInvoiceConnector, readGoldConnectorConfig } from './goldInvoiceConnector.mjs';
 import { createGoldSicarSource, goldMysqlCredentialProblems, liveSchemaProblems } from './goldSicarQueries.mjs';
 import {
@@ -64,6 +65,12 @@ const bridgeConfig = {
       .toLowerCase() !== 'false',
   enableQuoteSync:
     String(process.env.SICAR_ENABLE_QUOTE_SYNC ?? localConfig.enableQuoteSync ?? 'true')
+      .trim()
+      .toLowerCase() !== 'false',
+  // Store prices from SICAR every 30 minutes (scripts/sicarPriceSync.mjs).
+  // Granada only; "enablePriceSync": false in sicar.local.json turns it off.
+  enablePriceSync:
+    String(process.env.SICAR_ENABLE_PRICE_SYNC ?? localConfig.enablePriceSync ?? 'true')
       .trim()
       .toLowerCase() !== 'false',
 };
@@ -368,6 +375,12 @@ const storeRewardsSync = createStoreRewardsSyncManager({
   onArchivedOrderUpdated: orderArchive.patchLocalArchivedOrder,
 });
 const storeWelcomeCouponSync = createStoreWelcomeCouponSyncManager();
+const sicarPriceSync = createSicarPriceSyncManager({
+  getDatabase: getAuthenticatedFirebaseDatabase,
+  ensureSession: ensureAuthenticatedFirebaseSession,
+  fetchSicarPrices: (codes) => getSicarPriceRowsByCodes(codes),
+  branchId: bridgeConfig.branchId,
+});
 
 // Every branch runs its own connector against its own SICAR, with the
 // read-only user csm_gold_ro and never root. Live mode also needs the SICAR
@@ -1153,6 +1166,13 @@ server.listen(bridgeConfig.bridgePort, bridgeConfig.bindHost, () => {
     storeWelcomeCouponSync.initAutoSync().catch((error) => {
       console.error('No se pudo iniciar la sincronizacion del cupon de bienvenida:', error);
     });
+    if (bridgeConfig.enablePriceSync) {
+      sicarPriceSync.initAutoSync().catch((error) => {
+        console.error('No se pudieron iniciar los precios SICAR automaticos:', error);
+      });
+    } else {
+      console.log('Precios SICAR automaticos desactivados (enablePriceSync).');
+    }
   } else {
     console.log(
       `Procesos globales de clientes, recompensas, cupones y archivo reservados para granada; ${bridgeConfig.branchId} ejecuta solo cotizaciones SICAR.`

@@ -2,6 +2,7 @@ import React, { startTransition, useEffect, useMemo, useRef, useState } from 're
 import { get, onValue, orderByChild, query, ref, startAt } from 'firebase/database';
 import { database } from '../firebase';
 import KitchenStaffAdminSection from './KitchenStaffAdminSection';
+import SicarPriceSyncNotice from './SicarPriceSyncNotice';
 import {
   applySicarPriceUpdatesWithOptions,
   applySicarCatalogProductsWithOptions,
@@ -3025,6 +3026,8 @@ export default function ConfiguracionView({
             {message}
           </div>
         )}
+
+        {isStoreMode && section === 'catalogo' && <SicarPriceSyncNotice style={{ marginTop: 16 }} />}
 
         {isStoreMode && section === 'catalogo' && sicarHealth && (
           <div
